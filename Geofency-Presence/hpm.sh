@@ -1,0 +1,6 @@
+  739  ../../hpm manifest-create packageManifest.json --name "Geofency Presence" --author="Brian Wilson" --documentationlink=https://github.com/bdwilson/hubitat/tree/master/Geofency-Presence --communitylink=https://community.hubitat.com/t/release-geofency-presence/22788 --version=1.0.0
+  740  ../../hpm manifest-add-driver --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Geofency-Presence/virtual-mobile-presence.groovy --version=1.0.0 --required=true
+  741  ../../hpm manifest-create packageManifest.json --name "Geofency Presence" --author="Brian Wilson" --documentationlink=https://github.com/bdwilson/hubitat/tree/master/Geofency-Presence --communitylink=https://community.hubitat.com/t/release-geofency-presence/22788 --version=1.0.0 packageManifest.json 
+  744  ../../hpm manifest-add-driver --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Geofency-Presence/virtual-mobile-presence.groovy --version=1.0.0 --required=true packageManifest.json 
+  745  ../../hpm manifest-add-app --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Geofency-Presence/geofency-presence.groovy --version=1.0.0 --required=true packageManifest.json 
+  755  history | grep Geofency | grep hpm > hpm.sh

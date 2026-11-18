@@ -1,0 +1,4 @@
+../../hpm manifest-add-app packageManifest.json --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Camect/camect_connect-app.groovy --version=1.3.0 --required=true --oauth=false packageManifest.json
+../../hpm manifest-add-app packageManifest.json --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Camect/camect_connect-motion-disabler-child-app.groovy --version=1.3.0 --required=false --oauth=false packageManifest.json
+../../hpm manifest-add-driver --version=1.3.0 --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Camect/camect_connect-motion-driver.groovy --required=false packageManifest.json
+../../hpm manifest-add-driver --version=1.3.0 --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/Camect/camect_connect-driver.groovy --required=true packageManifest.json

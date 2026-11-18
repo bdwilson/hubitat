@@ -1,0 +1,3 @@
+537  ../../hpm manifest-create packageManifest.json --name "Smart Mailbox" --author "Brian Wilson" --communitylink https://community.hubitat.com/t/release-smart-mailbox/11402 --documentationlink https://github.com/bdwilson/hubitat/tree/master/Geofency-Presence
+  547  hpm manifest-add-app packageManifest.json --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/SmartMailbox/SmartMailbox-App.groovy --required=true --oauth=false
+  548  ../../hpm manifest-add-app packageManifest.json --location=https://raw.githubusercontent.com/bdwilson/hubitat/master/SmartMailbox/SmartMailbox-App.groovy --required=true --oauth=false
