@@ -1,0 +1,28 @@
+{
+  "packageName": "X-Sense SBS50 Local MQTT",
+  "author": "Brian Wilson",
+  "version": "0.1.0",
+  "minimumHEVersion": "0.0",
+  "documentationLink": "https://github.com/bdwilson/hubitat/tree/master/XSense",
+  "communityLink": "",
+  "dateReleased": "2026-11-25",
+  "releaseNotes": "0.1.0 — First version (not yet released to master). Local MQTT integration for the X-Sense SBS50 base station: one child device per paired detector with smoke, CO, CO ppm, battery, fault, end-of-life, mute and self-test status, plus self-test and mute commands; base station online status, Wi-Fi info and fire drill controls.",
+  "drivers": [
+    {
+      "id": "13e76cc8-d093-4874-b604-7f035b4c9b96",
+      "name": "X-Sense SBS50 Base Station",
+      "namespace": "brianwilson-hubitat",
+      "location": "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/home-page-updated-column-mskwi7/XSense/xsense-sbs50-base-station-driver.groovy",
+      "required": true,
+      "version": "0.1.0"
+    },
+    {
+      "id": "d5f25818-7f10-440a-8564-068d3ab90d69",
+      "name": "X-Sense Smoke and CO Alarm",
+      "namespace": "brianwilson-hubitat",
+      "location": "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/home-page-updated-column-mskwi7/XSense/xsense-smoke-co-alarm-driver.groovy",
+      "required": true,
+      "version": "0.1.0"
+    }
+  ]
+}
