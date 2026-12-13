@@ -35,7 +35,7 @@ lock in the Schlage app. Lock state is polled every minute.
   | jammed, motor jammed | `unknown` (a warning is logged) |
   | unknown / invalid | `unknown` |
 
-- Logs recent lock activity (who locked or unlocked it and how) at info level.
+- Logs each lock's new activity (who locked or unlocked it and how) at info level, oldest first, using Schlage's full list of event codes.
 - Reads access codes and can delete them.
 - Optional names for Apple Home Key users, so log entries show who used them.
 
@@ -62,6 +62,15 @@ generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
   If a lock still fails, turn on **Enable debugging** and send a lock command.
   The debug log shows the lock's type, model and which request was used, and
   any error includes the HTTP status and response body.
+- **Only some of your locks show up, with `No such property: name for class:
+  java.util.LinkedHashMap$Entry` in the logs.** Fixed in 1.1.0. When a lock's
+  activity log named a known user (e.g. "Locked by mobile device") or access
+  code, the user/code lookup crashed and the refresh stopped, so locks later
+  on the account were never created. Each lock now refreshes on its own, so one
+  lock's error can't hide the others.
+- **The same activity log lines repeat every minute.** Fixed in 1.1.0. With more
+  than one lock, older versions tracked the last log entry for only one lock.
+  Logs are now tracked per lock and printed oldest first with the lock's name.
 - **Warning that a lock is "in Bluetooth mode".** Its `devicetypeId` ends in
   `ble`, which means it isn't connected to the Schlage cloud. Its state may be
   out of date and commands won't reach it. Reconnect it to WiFi in the Schlage

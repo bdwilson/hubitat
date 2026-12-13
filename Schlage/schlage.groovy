@@ -13,6 +13,13 @@
  *          lockState value (deadlocked/passage mode/jammed), falls back to the
  *          other lock method when one is rejected, and only reports a new lock
  *          state once the cloud accepts the command.
+ *          Fixes "No such property: name for class: java.util.LinkedHashMap$Entry"
+ *          when a log entry matched a known user or access code, which aborted the
+ *          refresh so only the first locks on the account were created. One
+ *          failing lock no longer stops the others from refreshing. Tracks
+ *          activity logs per lock (logs were re-reported every minute with more
+ *          than one lock), prints them oldest first, and knows all of pyschlage's
+ *          log event codes (e.g. 41 "Reset source" was logged as "null").
  *          Device-type and lockState handling ported from pyschlage
  *          (https://github.com/dknowles2/pyschlage, Apache-2.0).
  *
@@ -57,6 +64,7 @@ def CLIENT_SECRET() { '1kfmt18bgaig51in4j4v1j3jbe7ioqtjhle5o6knqc5dat0tpuvo' }
 def POOL_REGION() { 'us-west-2' }
 def SERVICE_NAME() { 'cognito-idp' }
 def TIMEOUT() { 60 }
+// Activity log event codes (from pyschlage's LOG_EVENT_TYPES)
 def LOG_MESSAGES() {
     [
         '-1': "Unknown",
@@ -65,14 +73,15 @@ def LOG_MESSAGES() {
         '2': "Unlocked by keypad",
         '3': "Locked by thumbturn",
         '4': "Unlocked by thumbturn",
-        '5': "Locked by Schlage button",
+        '5': "Locked by 1-touch locking",
         '6': "Locked by mobile device",
         '7': "Unlocked by mobile device",
         '8': "Locked by time",
         '9': "Unlocked by time",
         '10': "Lock jammed",
         '11': "Keypad disabled invalid code",
-        '12': "Alarm triggered",
+        '12': "Forced entry detected",
+        '13': "Reserved for power up",
         '14': "Access code user added",
         '15': "Access code user deleted",
         '16': "Mobile user added",
@@ -83,10 +92,14 @@ def LOG_MESSAGES() {
         '21': "Low battery indicated",
         '22': "Batteries replaced",
         '23': "Forced entry alarm silenced",
+        '24': "All logs cleared",
+        '25': "Locked by remote",
+        '26': "Unlocked by remote",
         '27': "Hall sensor comm error",
         '28': "FDR failed",
         '29': "Critical battery state",
         '30': "All access code deleted",
+        '31': "Reserved for future",
         '32': "Firmware update failed",
         '33': "Bluetooth firmware download failed",
         '34': "WiFi firmware download failed",
@@ -96,13 +109,48 @@ def LOG_MESSAGES() {
         '38': "WiFi AP connect",
         '39': "WiFi host connect",
         '40': "User DB failure",
+        '41': "Reset source",
+        '42': "WiFi power policy updated",
+        '43': "WiFi enter roaming",
+        '44': "WiFi exit roaming",
+        '45': "WiFi host connect error",
+        '46': "Watchdog checking fail",
+        '47': "Locked by scheduled locking",
         '48': "Passage mode activated",
         '49': "Passage mode deactivated",
+        '51': "Activity alarm triggered",
         '52': "Unlocked by Apple key",
         '53': "Locked by Apple key",
         '54': "Motor jammed on fail",
         '55': "Motor jammed off fail",
         '56': "Motor jammed retries exceeded",
+        '57': "Thread disconnected",
+        '58': "Thread connected",
+        '59': "Locked by UWB",
+        '60': "Unlocked by UWB",
+        '61': "UWB antenna disconnected",
+        '62': "Lock lost accurate time",
+        '64': "Deadlocked by keypad",
+        '65': "Deadlocked by mobile device",
+        '66': "Deadlocked by key fob",
+        '67': "Deadlocked by keypad NFC",
+        '68': "Unlocked by inside push button",
+        '69': "Locked by inside push button",
+        '70': "Unlocked by inside lever",
+        '71': "Door opened",
+        '72': "Door closed",
+        '73': "Door position sensor faulty",
+        '74': "Locked by key fob",
+        '75': "Unlocked by key fob",
+        '76': "Unlocked by mechanical key",
+        '78': "Key fob user added",
+        '79': "Key fob user updated",
+        '80': "Key fob user deleted",
+        '81': "Locked by linked lock",
+        '82': "Unlocked by linked lock",
+        '83': "Deadlocked by linked lock",
+        '84': "Linked lock paired",
+        '85': "Linked lock unpaired",
         '255': "History cleared"
     ]
 }
@@ -546,26 +594,38 @@ def change_lock_state(deviceId, locked) {
 
 def get_logs(deviceId) {
     def path = "devices/${deviceId}/logs"
-    state.last_log = state.last_log ?: 0L
-    debug(state.users)
+    // Per-lock high-water mark (secondsSinceEpoch + logIds seen at that second).
+    // Older versions kept a single state.last_log for every lock.
+    if(!(state.log_marks instanceof Map)) state.log_marks = [:]
+    state.remove('last_log')
     schlage_api(path, [sort: 'desc', limit: 10], 'GET') {
-        json = it.data
+        def json = it.data
         debug(json)
-        Long skipTime = 0L
-        json.each {
-            Long log_time = it.message.secondsSinceEpoch
-            if(it.logId == state.last_log) skipTime = log_time
-            if(log_time <= skipTime) return
-            log_time = log_time*1000
+        if(!json) return
+        def mark = state.log_marks[deviceId] ?: [time: 0L, ids: []]
+        Long lastTime = (mark.time ?: 0L) as Long
+        def lastIds = mark.ids ?: []
+        def entries = json.findAll {
+            Long t = (it.message?.secondsSinceEpoch ?: 0L) as Long
+            t > lastTime || (t == lastTime && !(it.logId in lastIds))
+        }.sort { (it.message?.secondsSinceEpoch ?: 0L) as Long }
+        entries.each {
+            Long log_time = ((it.message?.secondsSinceEpoch ?: 0L) as Long) * 1000
             def dt = new Date(log_time)
-            def user = get_user_for_id(deviceId, it.message.accessorUuid)
-            def code = get_code_for_id(deviceId, it.message.keypadUuid)
-            def message = LOG_MESSAGES()["${it.message.eventCode}"]
-            debug("${log_time} : ${message} : ${it.message.accessorUuid} : ${it.message.keypadUuid}")
-            message = "${dt} : ${message}${user ? ' by '+user : ''}${code ? ' by '+get_apple_name(code) : ''}"
+            def user = get_user_for_id(deviceId, it.message?.accessorUuid)
+            def code = get_code_for_id(deviceId, it.message?.keypadUuid)
+            def eventCode = it.message?.eventCode
+            def message = LOG_MESSAGES()["${eventCode}"] ?: "Unknown event ${eventCode}"
+            debug("${log_time} : ${message} : ${it.message?.accessorUuid} : ${it.message?.keypadUuid}")
+            message = "${dt} : ${state.locks[deviceId]?.name ?: deviceId} : ${message}${user ? ' by '+user : ''}${code ? ' by '+get_apple_name(code) : ''}"
             log.info("[Schlage Locks] INFO: ${message}")
         }
-        state.last_log = json[0].logId
+        Long newest = json.collect { (it.message?.secondsSinceEpoch ?: 0L) as Long }.max()
+        if(newest > lastTime) {
+            state.log_marks[deviceId] = [time: newest, ids: json.findAll { ((it.message?.secondsSinceEpoch ?: 0L) as Long) == newest }.collect { it.logId }]
+        } else if(newest == lastTime) {
+            state.log_marks[deviceId] = [time: lastTime, ids: (lastIds + json.findAll { ((it.message?.secondsSinceEpoch ?: 0L) as Long) == newest }.collect { it.logId }).unique()]
+        }
     }
 }
 
@@ -583,26 +643,30 @@ def unlock(deviceId) {
 }
 
 def update_access_codes(deviceId=null) {
-    state.codes = state.codes ?: [:]
-    devices = deviceId ? [deviceId] : state.locks.keySet()
-    devices.each {
-        deviceId = it
-        schlage_api("devices/${deviceId}/storage/accesscode", null, null) {
-            json = it.data
-            def counter = json.size()
-            json.each {
-                code = [
-                    id: it.accesscodeId,
-                    name: it.friendlyName,
-                    code: it.accessCode,
-                    notify: it.notification,
-                    disabled: it.disabled,
-                    device: deviceId,
-                    position: counter
-                ]
-                counter = counter - 1
-                state.locks[deviceId].codes[it.accesscodeId] = code
+    def devices = deviceId ? [deviceId] : (state.locks?.keySet()?.toList() ?: [])
+    devices.each { id ->
+        if(!state.locks[id]) return
+        try {
+            schlage_api("devices/${id}/storage/accesscode", null, null) {
+                def json = it.data ?: []
+                def codes = [:]
+                def counter = json.size()
+                json.each {
+                    codes[it.accesscodeId] = [
+                        id: it.accesscodeId,
+                        name: it.friendlyName,
+                        code: it.accessCode,
+                        notify: it.notification,
+                        disabled: it.disabled,
+                        device: id,
+                        position: counter
+                    ]
+                    counter = counter - 1
+                }
+                state.locks[id].codes = codes
             }
+        } catch (e) {
+            logError("update_access_codes", "failed to read access codes for ${state.locks[id]?.name} (${id}): ${e}")
         }
     }
     debug(state.locks)
@@ -626,58 +690,69 @@ def lock_state_value(lockState) {
 
 def update_locks() {
     state.locks = state.locks ?: [:]
-    state.users = state.users ?: [:]
     schlage_api("devices", null, null) {
-        def body = it.data
-        debug(it.data)
-        json = it.data
-        json.each {
-            def deviceId = it.deviceId
-            def lockState = it.attributes?.lockState
-            def type = it.devicetypeId ?: ''
-            def lockInfo = [
-                name: it.name,
-                id: deviceId,
-                state: lockState,
-                cat: it.CAT,
-                user: it.users ? it.users[0].identityId : null,
-                model: it.modelName ?: '',
-                type: type,
-                bridge: it.relatedDevices ? it.relatedDevices[0].deviceId : null,
-                codes: [:], 
-                users: [:]
-            ]
-            state.locks[deviceId] = lockInfo
-            def child = createChildDevice(it.name, deviceId)
-            if(type.toLowerCase().contains('ble')) {
-                log.warn("[Schlage Locks] ${it.name} (${type}) is in Bluetooth mode and not connected to the Schlage cloud; its state may be stale and commands will not reach it")
+        def json = it.data
+        debug(json)
+        json.each { dev ->
+            // One bad lock must not stop the rest of the account from refreshing.
+            try {
+                update_lock(dev)
+            } catch (e) {
+                logError("update_locks", "failed to refresh ${dev?.name} (${dev?.deviceId}): ${e}")
             }
-            def value = lock_state_value(lockState)
-            if(lockState in JAMMED_STATES()) log.warn("[Schlage Locks] ${it.name} reports it is jammed (lockState ${lockState})")
-            else if(value == 'unknown') debug("${it.name} reported lockState ${lockState}")
-            child?.sendEvent(name: 'lock', value: value)
-            def counter = 0
-            it.users.each {
-                user = [
-                    name: it.friendlyName,
-                    id: it.identityId,
-                    email: it.email,
-                    role: it.role,
-                    position: counter
-                ]
-                counter = counter + 1
-                state.locks[deviceId].users[it.identityId] = user
-            }
-            get_logs(deviceId)
         }
+        // forget locks that are no longer on the account
+        def current = json.collect { it.deviceId }
+        (state.locks.keySet().toList() - current).each { state.locks.remove(it) }
     }
     debug(state.locks)
+}
+
+def update_lock(dev) {
+    def deviceId = dev.deviceId
+    def lockState = dev.attributes?.lockState
+    def type = dev.devicetypeId ?: ''
+    def prevState = state.locks[deviceId]?.state
+    def users = [:]
+    def counter = 0
+    dev.users?.each {
+        users[it.identityId] = [
+            name: it.friendlyName,
+            id: it.identityId,
+            email: it.email,
+            role: it.role,
+            position: counter
+        ]
+        counter = counter + 1
+    }
+    state.locks[deviceId] = [
+        name: dev.name,
+        id: deviceId,
+        state: lockState,
+        cat: dev.CAT,
+        user: dev.users ? dev.users[0].identityId : null,
+        model: dev.modelName ?: '',
+        type: type,
+        bridge: dev.relatedDevices ? dev.relatedDevices[0].deviceId : null,
+        // keep the access codes from the last refresh so log entries can name them
+        codes: state.locks[deviceId]?.codes ?: [:],
+        users: users
+    ]
+    def child = createChildDevice(dev.name, deviceId)
+    if(type.toLowerCase().contains('ble')) {
+        log.warn("[Schlage Locks] ${dev.name} (${type}) is in Bluetooth mode and not connected to the Schlage cloud; its state may be stale and commands will not reach it")
+    }
+    def value = lock_state_value(lockState)
+    if(lockState in JAMMED_STATES() && prevState != lockState) log.warn("[Schlage Locks] ${dev.name} reports it is jammed (lockState ${lockState})")
+    else if(value == 'unknown') debug("${dev.name} reported lockState ${lockState}")
+    child?.sendEvent(name: 'lock', value: value)
+    get_logs(deviceId)
 }
 
 def get_code_for_id(deviceId, id) {
     if(!id) return null
     if(id == 'ffffffff-ffff-ffff-ffff-ffffffffffff') return ''
-    name = state.locks[deviceId].codes.find { it.value.id == id }?.name
+    def name = state.locks[deviceId]?.codes?.find { it.value.id == id }?.value?.name
     if(!name && id ==~ DEFAULT_UUID()) return null
     return name ? name : id
 }
@@ -685,7 +760,7 @@ def get_code_for_id(deviceId, id) {
 def get_user_for_id(deviceId, id) {
     if(!id) return null
     if(id == 'ffffffff-ffff-ffff-ffff-ffffffffffff') return ''
-    name = state.locks[deviceId].users.find { it.value.id == id }?.name
+    def name = state.locks[deviceId]?.users?.find { it.value.id == id }?.value?.name
     if(!name && id ==~ DEFAULT_UUID()) return null
     return name ? name : id
 }
@@ -832,7 +907,11 @@ def componentGetCodes(cd) {
 
 def componentDeleteCode(cd, position) {
     def deviceId = cd.deviceNetworkId
-    def code = state.locks[deviceId].codes.find { it.position == position }
+    def code = state.locks[deviceId]?.codes?.find { it.value.position?.toString() == position?.toString() }?.value
+    if(!code) {
+        log.warn("[Schlage Locks] No access code at position ${position} on ${cd.displayName}; run getCodes first")
+        return
+    }
     delete_code(deviceId, code.id)
 }
 
