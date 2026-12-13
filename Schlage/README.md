@@ -21,7 +21,21 @@ behind Home Assistant's Schlage integration.
 3. Enter the username and password you use for the Schlage Home app, then click **Done**.
 
 A **Generic Component Lock** device is created for each lock, named after the
-lock in the Schlage app. Lock state is polled every minute.
+lock in the Schlage app.
+
+## Polling
+
+The Schlage cloud doesn't push changes, so the app polls it. Lock state and
+access codes are checked on separate schedules, both set in the app:
+
+| Setting | Default | Options | What it fetches |
+| --- | --- | --- | --- |
+| Check lock state and activity every | 1 minute | 1, 5, 10, 15, 30 min, 1 hour | lock state + new activity log entries (2 calls per lock, plus 1 for the account) |
+| Check access codes every | 1 hour | 15, 30 min, 1, 3, 6, 12 hours, daily, never | access codes (1 call per lock) |
+
+Clicking **Done** in the app, or **Refresh** on a lock device, refreshes everything at
+once. **Get Codes** on a lock device reads its codes straight away. The app logs in only
+when its login token is close to expiring, not on every poll.
 
 ## Features
 
@@ -91,7 +105,7 @@ generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
 ## Limitations
 
 - Cloud only: it needs internet access and the Schlage cloud service.
-- Polls once a minute, so changes made at the lock can take up to a minute to show.
+- Polls (every minute by default), so changes made at the lock can take up to one polling interval to show.
 - No battery level, auto-lock or beeper settings yet.
 
 ## Credits

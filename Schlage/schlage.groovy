@@ -23,6 +23,11 @@
  *          Get Codes now fills the lock device's lockCodes/codeLength/maxCodes.
  *          Debug logging no longer prints the Schlage password, login/lock
  *          tokens, emails or access codes.
+ *          Separate, configurable polling intervals for lock state/activity
+ *          (default 1 min) and access codes (default 1 hour). Logs in only
+ *          when the token is about to expire instead of rebuilding the SRP
+ *          handshake on every poll, and stores a hash of the credentials
+ *          instead of the password itself.
  *          Device-type and lockState handling ported from pyschlage
  *          (https://github.com/dknowles2/pyschlage, Apache-2.0).
  *
@@ -447,11 +452,21 @@ def schedule_renewal() {
     runIn(state.tokens['ExpiresIn']-300, renew_access_token)
 }
 
+def new_srp() {
+    return AWSSRP(username, password, POOL_ID(), CLIENT_ID(), POOL_REGION(), SERVICE_NAME(), CLIENT_SECRET())
+}
+
 def ensure_access_token() {
-    debug("token_updated : ${state.access_token_updated}")
-    debug("now : ${now()}")
-    if(!state.tokens || !state.access_token_updated || now() - state.access_token_updated > state.tokens['ExpiresIn']*1000) {
+    // Only log in (and pay for building the SRP handshake, ~1s of big-number math)
+    // when there's no token or it's within a minute of expiring.
+    def expiresMs = ((state.tokens?.ExpiresIn ?: 0) as Long) * 1000
+    if(!state.tokens || !state.access_token_updated || now() - state.access_token_updated > expiresMs - 60000) {
+        debug("logging in to Schlage")
+        state.awssrp = new_srp()
         authenticate_user()
+    } else if(!state.awssrp) {
+        // token renewal needs the client settings kept in state.awssrp
+        state.awssrp = new_srp()
     }
 }
 
@@ -816,6 +831,10 @@ def mainPage(){
             input "debugMode", "bool", title: "Enable debugging", defaultValue: true
             input "allowUnlock", "bool", title: "Allow Unlocking", defaultValue: true
             input "lockMethod", "enum", title: "Lock/Unlock Method", options: ['auto', 'put', 'post'], defaultValue: 'auto'
+            input "stateInterval", "enum", title: "Check lock state and activity every", defaultValue: '1',
+                options: ['1': '1 minute', '5': '5 minutes', '10': '10 minutes', '15': '15 minutes', '30': '30 minutes', '60': '1 hour']
+            input "codesInterval", "enum", title: "Check access codes every", defaultValue: '60',
+                options: ['15': '15 minutes', '30': '30 minutes', '60': '1 hour', '180': '3 hours', '360': '6 hours', '720': '12 hours', '1440': 'Daily', '0': 'Never (only on Get Codes / Refresh)']
         }
         section(getFormat("header", "Login Information")) {
             input "username", "text", title: "Username", required: true
@@ -856,15 +875,36 @@ def installed() {
 
 def updated() {
     initialize()
-    def force = false
-    if(!state.last_username || state.last_username != username || !state.last_password || state.last_password != password) {
-        state.last_username = username
-        state.last_password = password
-        force = true
+    // Log in again if the credentials changed. Keep only a hash of them in state.
+    def credHash = hash_sha256("${username}:${password}".getBytes('utf-8'))
+    state.remove('last_username')
+    state.remove('last_password')
+    if(state.cred_hash != credHash) {
+        state.cred_hash = credHash
+        state.remove('tokens')
+        state.remove('awssrp')
     }
     updateAppleKeys()
-    refresh(force)
-    runEvery1Minute('refresh')
+    refresh()
+    schedule_every(stateInterval ?: '1', 'refresh_state')
+    schedule_every(codesInterval ?: '60', 'refresh_codes')
+}
+
+// Schedules handler every <minutes> minutes ('0' = never). Offsets the start
+// second so polls don't all land at :00 with every other app on the hub.
+def schedule_every(minutes, handler) {
+    def m = (minutes ?: '0').toString().toInteger()
+    if(m <= 0) {
+        debug("${handler}: manual only")
+        return
+    }
+    def sec = new Random().nextInt(60)
+    def cron
+    if(m < 60) cron = "${sec} */${m} * ? * *"
+    else if(m < 1440) cron = "${sec} ${new Random().nextInt(60)} */${(m / 60) as int} ? * *"
+    else cron = "${sec} ${new Random().nextInt(60)} 3 ? * *"
+    debug("${handler}: every ${m} min (${cron})")
+    schedule(cron, handler)
 }
 
 def initialize() {
@@ -928,11 +968,25 @@ def componentRefresh(cd) {
     refresh()
 }
 
-def refresh(force=false) {
+// Full refresh: lock state, activity logs and access codes.
+def refresh() {
     debug("refreshing Schlage Locks...")
-    state.awssrp = AWSSRP(username, password, POOL_ID(), CLIENT_ID(), POOL_REGION(), SERVICE_NAME(), CLIENT_SECRET())
     ensure_access_token()
     update_locks()
+    update_access_codes()
+}
+
+// Scheduled: lock state and activity logs.
+def refresh_state() {
+    debug("refreshing lock state...")
+    ensure_access_token()
+    update_locks()
+}
+
+// Scheduled: access codes.
+def refresh_codes() {
+    debug("refreshing access codes...")
+    ensure_access_token()
     update_access_codes()
 }
 
