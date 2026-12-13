@@ -1,0 +1,81 @@
+# Schlage WiFi Locks
+
+Hubitat app for Schlage WiFi locks (Encode, Encode Plus, Encode Lever, Arrive,
+Sense Pro, Selene), using the same Schlage cloud API as the Schlage Home app.
+It creates a lock device for each lock on your Schlage account.
+
+This is a fork of [schwark/hubitat-schlage](https://github.com/schwark/hubitat-schlage)
+(MIT License, see [LICENSE](LICENSE)). Lock-type detection and lock-state handling
+were ported from [pyschlage](https://github.com/dknowles2/pyschlage), the library
+behind Home Assistant's Schlage integration.
+
+## Install
+
+1. In Hubitat, go to **Apps Code → New App**, paste in
+   https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/bold-ride-xl6e1k/Schlage/schlage.groovy
+   and click **Save**.
+   - **Already using schwark's version?** Open the existing **Schlage WiFi Locks**
+     app code, replace it with the file above and click **Save**. The app name and
+     namespace haven't changed, so your app instance and lock devices stay the same.
+2. Go to **Apps → Add User App → Schlage WiFi Locks**.
+3. Enter the username and password you use for the Schlage Home app, then click **Done**.
+
+A **Generic Component Lock** device is created for each lock, named after the
+lock in the Schlage app. Lock state is polled every minute.
+
+## Features
+
+- Lock / unlock (you can turn off **Allow Unlocking** to block unlocks).
+- Lock state for every value the cloud reports:
+
+  | Schlage state | Hubitat `lock` |
+  | --- | --- |
+  | locked, deadlocked | `locked` |
+  | unlocked, passage mode | `unlocked` |
+  | jammed, motor jammed | `unknown` (a warning is logged) |
+  | unknown / invalid | `unknown` |
+
+- Logs recent lock activity (who locked or unlocked it and how) at info level.
+- Reads access codes and can delete them.
+- Optional names for Apple Home Key users, so log entries show who used them.
+
+## Lock / Unlock Method
+
+| Setting | Behaviour |
+| --- | --- |
+| `auto` (default) | WiFi locks get `PUT devices/{id}` with a new `lockState`. Bridge-connected locks (Sense through the Wi-Fi Adapter) get a `changelockstate` command. If the first request is rejected, the other one is tried. |
+| `put` | Always use the WiFi `PUT` request. |
+| `post` | Always use the `changelockstate` command. |
+
+WiFi locks are detected by the `devicetypeId` prefix the Schlage cloud reports:
+`be489` (Encode), `be499` (Encode Plus), `fe789` (Encode Lever), `be459`
+(Arrive), `be889` (Sense Pro), `gselent`/`gselsec`/`sselent`/`sselsec`
+(Selene). The rest of the ID is the connection type and, on newer models, a
+generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
+
+## Troubleshooting
+
+- **2nd-gen Encode (BE489WB2) or another newer lock won't lock/unlock.** Fixed
+  in 1.1.0. Older versions checked `modelName` in lowercase, so a model name
+  like `BE489WB…` (or a missing model name) was never treated as WiFi. The lock
+  command went down the bridge-only path and failed. 1.1.0 uses `devicetypeId`.
+  If a lock still fails, turn on **Enable debugging** and send a lock command.
+  The debug log shows the lock's type, model and which request was used, and
+  any error includes the HTTP status and response body.
+- **Warning that a lock is "in Bluetooth mode".** Its `devicetypeId` ends in
+  `ble`, which means it isn't connected to the Schlage cloud. Its state may be
+  out of date and commands won't reach it. Reconnect it to WiFi in the Schlage
+  Home app.
+- **Lock shows `unknown`.** The lock reported jammed or an unknown state. Check
+  the lock and the logs.
+
+## Limitations
+
+- Cloud only: it needs internet access and the Schlage cloud service.
+- Polls once a minute, so changes made at the lock can take up to a minute to show.
+- No battery level, auto-lock or beeper settings yet.
+
+## Credits
+
+- Original app: [Schwark Satyavolu](https://github.com/schwark/hubitat-schlage)
+- Device-type and lock-state handling: [pyschlage](https://github.com/dknowles2/pyschlage) by David Knowles
