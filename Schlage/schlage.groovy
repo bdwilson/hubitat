@@ -28,6 +28,13 @@
  *          when the token is about to expire instead of rebuilding the SRP
  *          handshake on every poll, and stores a hash of the credentials
  *          instead of the password itself.
+ *          Health: new "Schlage WiFi Lock" child driver (falls back to Generic
+ *          Component Lock if not installed) with healthStatus online/offline,
+ *          healthReason, battery and ping(); a lastUpdate data value; login,
+ *          lock-state and access-code success/failure tracking shown on the
+ *          app page and in the app label. Schlage login failures are now
+ *          reported instead of silently swallowed, and a rejected (401) token
+ *          forces a fresh login.
  *          Device-type and lockState handling ported from pyschlage
  *          (https://github.com/dknowles2/pyschlage, Apache-2.0).
  *
@@ -344,7 +351,7 @@ def calculate_a(awssrp) {
     def big_a = awssrp.g.modPow(awssrp.small_a_value, awssrp.big_n)
     // safety check
     if (big_a.mod(awssrp.big_n) == 0) {
-        throw ValueError('Safety check for A failed')
+        throw new Exception('Safety check for A failed')
     }
     return big_a
 }
@@ -359,7 +366,7 @@ def get_password_authentication_key(awssrp, username, password, server_b_value, 
     :return {Buffer} Computed HKDF value.
     */
     def u_value = calculate_u(awssrp.large_a_value, server_b_value)
-    if (u_value == 0) throw ValueError('U cannot be zero.')
+    if (u_value == 0) throw new Exception('U cannot be zero.')
     def username_password = "${awssrp.pool_id}${username}:${password}"
     def username_password_hash = hash_sha256(username_password.getBytes('utf-8'))
     def x_value = hex_to_long(hex_hash(pad_hex(salt) + username_password_hash))
@@ -438,8 +445,10 @@ def aws_cognito(awssrp, method, data=null, closure) {
         try {
             httpPost([uri: uri, headers: headers, body: JsonOutput.toJson(data), textParser: true], closure)
         } catch (HttpResponseException e) {
-            def response = e.response
-            debug(response.data.text)
+            def detail = ''
+            try { detail = e.response?.data?.text } catch (ignored) { }
+            // e.g. 400 {"__type":"NotAuthorizedException","message":"Incorrect username or password."}
+            throw new Exception("Schlage login (${method}) failed: ${e.statusCode} ${detail}")
         }
     } else {
         httpGet([uri: uri, headers: headers, contentType: contentType], closure)
@@ -463,7 +472,13 @@ def ensure_access_token() {
     if(!state.tokens || !state.access_token_updated || now() - state.access_token_updated > expiresMs - 60000) {
         debug("logging in to Schlage")
         state.awssrp = new_srp()
-        authenticate_user()
+        try {
+            authenticate_user()
+        } catch (e) {
+            state.remove('tokens')
+            health_fail('login', e.message)
+            throw e
+        }
     } else if(!state.awssrp) {
         // token renewal needs the client settings kept in state.awssrp
         state.awssrp = new_srp()
@@ -471,6 +486,15 @@ def ensure_access_token() {
 }
 
 def renew_access_token() {
+    try {
+        renew_access_token_now()
+    } catch (e) {
+        health_fail('login', "token renewal failed: ${e.message}")
+        state.remove('tokens')
+    }
+}
+
+def renew_access_token_now() {
     /*
     Sets a new access token on the User using the cached refresh token.
     */
@@ -489,6 +513,7 @@ def renew_access_token() {
         def tokens = jslurp.parseText(body)
         state.tokens = tokens['AuthenticationResult']
         if(!state.tokens['RefreshToken']) state.tokens['RefreshToken'] = refresh_token
+        health_ok('login')
         schedule_renewal()
     })
 }
@@ -562,7 +587,11 @@ def change_lock_state(deviceId, locked) {
         logError("change_lock_state", "unknown lock ${deviceId} - refresh the app")
         return false
     }
-    ensure_access_token()
+    try {
+        ensure_access_token()
+    } catch (e) {
+        return false   // health_fail already logged it
+    }
     def wifi = is_wifi(deviceId)
     def method = lockMethod ?: 'auto'
     def use_put = (wifi && method == 'auto') || method == 'put'
@@ -742,18 +771,22 @@ def update_lock(dev) {
         type: type,
         bridge: dev.relatedDevices ? dev.relatedDevices[0].deviceId : null,
         maxCodes: dev.attributes?.maxUserCodes,
+        connected: dev.connected,
+        battery: dev.attributes?.batteryLevel,
+        lastOk: now(),
         // keep the access codes from the last refresh so log entries can name them
         codes: state.locks[deviceId]?.codes ?: [:],
         users: users
     ]
     def child = createChildDevice(dev.name, deviceId)
-    if(type.toLowerCase().contains('ble')) {
-        log.warn("[Schlage Locks] ${dev.name} (${type}) is in Bluetooth mode and not connected to the Schlage cloud; its state may be stale and commands will not reach it")
-    }
     def value = lock_state_value(lockState)
     if(lockState in JAMMED_STATES() && prevState != lockState) log.warn("[Schlage Locks] ${dev.name} reports it is jammed (lockState ${lockState})")
     else if(value == 'unknown') debug("${dev.name} reported lockState ${lockState}")
     child?.sendEvent(name: 'lock', value: value)
+    if(dev.attributes?.batteryLevel != null) child?.sendEvent(name: 'battery', value: dev.attributes.batteryLevel, unit: '%')
+    // Data values, not attributes: shown on the device page without an event per poll
+    child?.updateDataValue('lastUpdate', fmt_time(now()))
+    child?.updateDataValue('model', "${dev.modelName ?: ''} (${type})")
     get_logs(deviceId)
 }
 
@@ -798,13 +831,15 @@ def authenticate_user() {
             aws_cognito(awssrp, 'RespondToAuthChallenge', data, {  
                 body = it.data.text
                 def tokens = jslurp.parseText(body)
-                if (tokens.get('ChallengeName') == NEW_PASSWORD_REQUIRED_CHALLENGE()) throw Exception('Change password before authenticating')
+                if (tokens.get('ChallengeName') == NEW_PASSWORD_REQUIRED_CHALLENGE()) throw new Exception('Schlage requires a password change - log in to the Schlage Home app first')
                 state.tokens = tokens['AuthenticationResult']
+                if(!state.tokens?.AccessToken) throw new Exception("Schlage login returned no access token")
+                health_ok('login')
                 schedule_renewal()
             })
         }
         else
-            throw NotImplementedError("The ${response['ChallengeName']} challenge is not supported")
+            throw new Exception("Schlage login challenge ${response['ChallengeName']} is not supported")
     })        
 }
 
@@ -814,6 +849,22 @@ def date_to_local(date) {
 
 def timestamp_to_date(timestamp) {
     return Date.parse("yyyy-MM-dd'T'HH:mm:ss.SSSZ", timestamp.replaceAll('Z$', '+0000'))
+}
+
+def health_summary() {
+    def h = state.health ?: [:]
+    def line = { label, what ->
+        def err = h[what + 'Error']
+        "<b>${label}:</b> last success ${fmt_time(h[what + 'Ok'])} (${ago(h[what + 'Ok'])})" +
+            (err ? "<br><span style='color:red'>&nbsp;&nbsp;failing since ${fmt_time(h[what + 'ErrorAt'])}: ${err}</span>" : '')
+    }
+    def rows = [line('Login', 'login'), line('Lock state', 'poll'), line('Access codes', 'codes')]
+    state.locks?.each { id, l ->
+        def color = l.health == 'online' ? 'green' : 'red'
+        rows << "<b>${l.name}</b> (${l.model}): <span style='color:${color}'>${l.health ?: 'unknown'}</span>" +
+            "${l.healthReason ? ' - ' + l.healthReason : ''}, battery ${l.battery ?: '?'}%, last update ${fmt_time(l.lastOk)}"
+    }
+    return rows.join('<br>')
 }
 
 def getFormat(type, myText=""){
@@ -827,6 +878,11 @@ def getFormat(type, myText=""){
 
 def mainPage(){
     dynamicPage(name:"mainPage",install:true, uninstall:true){
+        if(state.locks) {
+            section(getFormat("header", "Status")) {
+                paragraph health_summary()
+            }
+        }
         section {
             input "debugMode", "bool", title: "Enable debugging", defaultValue: true
             input "allowUnlock", "bool", title: "Allow Unlocking", defaultValue: true
@@ -835,6 +891,8 @@ def mainPage(){
                 options: ['1': '1 minute', '5': '5 minutes', '10': '10 minutes', '15': '15 minutes', '30': '30 minutes', '60': '1 hour']
             input "codesInterval", "enum", title: "Check access codes every", defaultValue: '60',
                 options: ['15': '15 minutes', '30': '30 minutes', '60': '1 hour', '180': '3 hours', '360': '6 hours', '720': '12 hours', '1440': 'Daily', '0': 'Never (only on Get Codes / Refresh)']
+            input "offlineAfter", "enum", title: "Mark a lock offline after no successful update for", defaultValue: 'auto',
+                options: ['auto': 'Auto (3 missed checks, at least 5 minutes)', '15': '15 minutes', '30': '30 minutes', '60': '1 hour', '180': '3 hours', '360': '6 hours']
         }
         section(getFormat("header", "Login Information")) {
             input "username", "text", title: "Username", required: true
@@ -932,8 +990,7 @@ def componentLock(cd) {
 }
 
 def componentGetCodes(cd) {
-    ensure_access_token()
-    update_access_codes(cd.deviceNetworkId)
+    run_poll('codes') { update_access_codes(cd.deviceNetworkId) }
     def codes = state.locks[cd.deviceNetworkId]?.codes ?: [:]
     log.info("[Schlage Locks] ${cd.displayName}: ${codes.size()} access code(s): ${codes.values().sort { it.position }.collect { "${it.position}=${it.name}${it.disabled ? ' (disabled)' : ''}" }.join(', ')}")
 }
@@ -946,10 +1003,10 @@ def publish_codes(deviceId) {
     if(!child || !lock) return
     def lockCodes = [:]
     (lock.codes ?: [:]).values().sort { it.position }.each {
-        lockCodes["${it.position}"] = [name: it.name, code: "${it.code}"]
+        lockCodes["${it.position}"] = [name: it.name, code: it.code != null ? "${it.code}" : '']
     }
     child.sendEvent(name: 'lockCodes', value: JsonOutput.toJson(lockCodes))
-    def lengths = lockCodes.values().collect { it.code.length() }.unique()
+    def lengths = lockCodes.values().findAll { it.code }.collect { it.code.length() }.unique()
     if(lengths.size() == 1) child.sendEvent(name: 'codeLength', value: lengths[0])
     if(lock.maxCodes) child.sendEvent(name: 'maxCodes', value: lock.maxCodes)
 }
@@ -964,6 +1021,12 @@ def componentDeleteCode(cd, position) {
     delete_code(deviceId, code.id)
 }
 
+def componentPing(cd) {
+    refresh_state()
+    def l = state.locks[cd.deviceNetworkId]
+    log.info("[Schlage Locks] ping ${cd.displayName}: ${l?.health ?: 'unknown'}${l?.healthReason ? ' - ' + l.healthReason : ''}, last update ${fmt_time(l?.lastOk)}")
+}
+
 def componentRefresh(cd) {
     refresh()
 }
@@ -971,23 +1034,115 @@ def componentRefresh(cd) {
 // Full refresh: lock state, activity logs and access codes.
 def refresh() {
     debug("refreshing Schlage Locks...")
-    ensure_access_token()
-    update_locks()
-    update_access_codes()
+    run_poll('poll') { update_locks() }
+    run_poll('codes') { update_access_codes() }
+    update_health()
 }
 
 // Scheduled: lock state and activity logs.
 def refresh_state() {
     debug("refreshing lock state...")
-    ensure_access_token()
-    update_locks()
+    run_poll('poll') { update_locks() }
+    update_health()
 }
 
 // Scheduled: access codes.
 def refresh_codes() {
     debug("refreshing access codes...")
-    ensure_access_token()
-    update_access_codes()
+    run_poll('codes') { update_access_codes() }
+}
+
+// Log in if needed, run the work and record success or failure for health.
+def run_poll(what, Closure work) {
+    try {
+        ensure_access_token()
+        work()
+        health_ok(what)
+    } catch (e) {
+        if(e instanceof HttpResponseException && e.statusCode == 401) {
+            // token rejected: force a fresh login on the next poll
+            state.remove('tokens')
+        }
+        def msg = e instanceof HttpResponseException ? "${e.statusCode} ${e.message}" : (e.message ?: e.toString())
+        health_fail(what, msg)
+    }
+}
+
+// ---- Health ------------------------------------------------------------------
+// state.health: <what>Ok / <what>ErrorAt epoch ms and <what>Error message, for
+// what = login, poll (lock state) and codes.
+
+def health_ok(what) {
+    if(!(state.health instanceof Map)) state.health = [:]
+    def wasFailing = state.health[what + 'Error']
+    state.health[what + 'Ok'] = now()
+    state.health.remove(what + 'Error')
+    state.health.remove(what + 'ErrorAt')
+    if(wasFailing) log.info("[Schlage Locks] ${what} working again")
+}
+
+def health_fail(what, msg) {
+    if(!(state.health instanceof Map)) state.health = [:]
+    state.health[what + 'Error'] = "${msg}".take(300).toString()
+    state.health[what + 'ErrorAt'] = now()
+    logError(what, msg)
+}
+
+// Offline after this long without a successful update; 'auto' = 3 missed polls, at least 5 minutes.
+def offline_after_ms() {
+    def setting = offlineAfter ?: 'auto'
+    def minutes = setting == 'auto' ? Math.max(3 * ((stateInterval ?: '1') as int), 5) : (setting as int)
+    return minutes * 60000L
+}
+
+def ago(ms) {
+    if(!ms) return 'never'
+    def mins = ((now() - (ms as Long)) / 60000L) as long
+    return mins < 1 ? 'just now' : mins < 120 ? "${mins} min ago" : "${(mins / 60) as long} h ago"
+}
+
+def fmt_time(ms) {
+    return ms ? new Date(ms as Long).format('yyyy-MM-dd HH:mm:ss', location?.timeZone ?: TimeZone.getDefault()) : 'never'
+}
+
+// Work out each lock's healthStatus and the app's overall status. Sends events
+// only on a change, so a healthy system generates no health events at all.
+def update_health() {
+    def maxAge = offline_after_ms()
+    def h = state.health ?: [:]
+    def onlineCount = 0
+    state.locks?.each { id, l ->
+        def reason = ''
+        if(!l.lastOk || now() - (l.lastOk as Long) > maxAge) {
+            reason = h.loginError ? "Schlage login failing: ${h.loginError}" :
+                     h.pollError ? "no update from the Schlage cloud since ${fmt_time(l.lastOk)}: ${h.pollError}" :
+                     "no update from the Schlage cloud since ${fmt_time(l.lastOk)}"
+        } else if(l.connected == false) {
+            reason = 'lock is not connected to the Schlage cloud (check its WiFi)'
+        } else if(l.type?.toLowerCase()?.contains('ble')) {
+            reason = 'lock is in Bluetooth mode'
+        }
+        def status = reason ? 'offline' : 'online'
+        if(!reason) onlineCount++
+        l.health = status
+        l.healthReason = reason
+        def child = getChildDevice(id)
+        if(child && child.currentValue('healthStatus') != status) {
+            child.sendEvent(name: 'healthStatus', value: status, descriptionText: "${child.displayName} is ${status}${reason ? ': ' + reason : ''}")
+            if(status == 'offline') log.warn("[Schlage Locks] ${child.displayName} is offline: ${reason}")
+            else log.info("[Schlage Locks] ${child.displayName} is online")
+        }
+        if(child && child.currentValue('healthReason') != reason) child.sendEvent(name: 'healthReason', value: reason)
+    }
+    def total = state.locks?.size() ?: 0
+    def appOk = h.pollOk && now() - (h.pollOk as Long) <= maxAge && !h.loginError
+    def status = !appOk ? 'offline' : onlineCount < total ? "${total - onlineCount} of ${total} offline" : 'online'
+    if(state.appHealth != status) {
+        state.appHealth = status
+        def color = status == 'online' ? 'green' : status == 'offline' ? 'red' : 'orange'
+        def base = (app.label ?: appName()).replaceAll(/\s*<span.*$/, '')
+        app.updateLabel("${base} <span style='color:${color}'>(${status})</span>")
+    }
 }
 
 private createChildDevice(label, id) {
@@ -998,9 +1153,14 @@ private createChildDevice(label, id) {
     if(!label.contains(' Lock')) label = "${label} Lock"
     if(!createdDevice) {
         try {
-            def component = 'Generic Component Lock'
-            // create the child device
-            addChildDevice("hubitat", component, deviceId, [label : "${label}", isComponent: false, name: "${name}"])
+            // Prefer the Schlage WiFi Lock driver (health, battery); fall back to the
+            // built-in Generic Component Lock if that driver isn't installed.
+            try {
+                addChildDevice("bdwilson", "Schlage WiFi Lock", deviceId, [label : "${label}", isComponent: false, name: "${name}"])
+            } catch (driverMissing) {
+                log.warn("[Schlage Locks] 'Schlage WiFi Lock' driver not installed, using Generic Component Lock (no health/battery attributes): ${driverMissing}")
+                addChildDevice("hubitat", 'Generic Component Lock', deviceId, [label : "${label}", isComponent: false, name: "${name}"])
+            }
             createdDevice = getChildDevice(deviceId)
             def created = createdDevice ? "created" : "failed creation"
             log.info("[Schlage Lock] id: ${deviceId} label: ${label} ${created}")

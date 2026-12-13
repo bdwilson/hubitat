@@ -4,7 +4,7 @@
   "minimumHEVersion": "2.1.9",
   "version": "1.1.0",
   "dateReleased": "2026-12-13",
-  "releaseNotes": "Fork of schwark/hubitat-schlage. Fixes lock/unlock on 2nd/3rd-gen Encode (BE489WB2, be489wifi2/wb3) and other newer WiFi locks by detecting WiFi locks from devicetypeId; adds Arrive, Sense Pro and Selene; maps deadlocked/passage/jammed lockState values; retries with the other lock method on failure. Fixes the LinkedHashMap$Entry 'No such property: name' error that stopped all of an account's locks from being created, and repeated/unknown activity log entries. Get Codes now fills lockCodes/codeLength/maxCodes on the lock device. Debug logging no longer prints the Schlage password, login/lock tokens, emails or codes. Separate configurable polling intervals for lock state and access codes; logs in only when the token is about to expire.",
+  "releaseNotes": "Fork of schwark/hubitat-schlage. Fixes lock/unlock on 2nd/3rd-gen Encode (BE489WB2, be489wifi2/wb3) and other newer WiFi locks by detecting WiFi locks from devicetypeId; adds Arrive, Sense Pro and Selene; maps deadlocked/passage/jammed lockState values; retries with the other lock method on failure. Fixes the LinkedHashMap$Entry 'No such property: name' error that stopped all of an account's locks from being created, and repeated/unknown activity log entries. Get Codes now fills lockCodes/codeLength/maxCodes on the lock device. Debug logging no longer prints the Schlage password, login/lock tokens, emails or codes. Separate configurable polling intervals for lock state and access codes; logs in only when the token is about to expire. Adds a Schlage WiFi Lock child driver with healthStatus/healthReason/battery and ping, plus login/poll health on the app page; Schlage login failures are now reported instead of being silently ignored.",
   "documentationLink": "https://github.com/bdwilson/hubitat/tree/master/Schlage",
   "communityLink": "",
   "licenseFile": "",
@@ -18,6 +18,16 @@
       "oauth": false,
       "primary": true,
       "version": "1.1.0"
+    }
+  ],
+  "drivers": [
+    {
+      "id": "0f3d24f6-6ea9-4fcf-a4ab-1df8d142ab98",
+      "name": "Schlage WiFi Lock",
+      "namespace": "bdwilson",
+      "location": "https://raw.githubusercontent.com/bdwilson/hubitat/master/Schlage/schlage-lock-driver.groovy",
+      "required": true,
+      "version": "1.0.0"
     }
   ]
 }

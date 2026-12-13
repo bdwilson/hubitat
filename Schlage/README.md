@@ -11,31 +11,24 @@ behind Home Assistant's Schlage integration.
 
 ## Install
 
-1. In Hubitat, go to **Apps Code → New App**, paste in
+1. **Drivers Code → New Driver**: paste
+   https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/bold-ride-xl6e1k/Schlage/schlage-lock-driver.groovy
+   and click **Save**. This is the **Schlage WiFi Lock** device driver. It adds
+   health, battery and ping. Without it the app falls back to Hubitat's built-in
+   Generic Component Lock.
+2. **Apps Code → New App**: paste
    https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/bold-ride-xl6e1k/Schlage/schlage.groovy
    and click **Save**.
    - **Already using schwark's version?** Open the existing **Schlage WiFi Locks**
      app code, replace it with the file above and click **Save**. The app name and
      namespace haven't changed, so your app instance and lock devices stay the same.
-2. Go to **Apps → Add User App → Schlage WiFi Locks**.
-3. Enter the username and password you use for the Schlage Home app, then click **Done**.
+     To get health and battery on an existing lock, open its device page, change
+     **Type** to **Schlage WiFi Lock** and click **Save Device**. The device keeps
+     its ID, so your automations keep working.
+3. **Apps → Add User App → Schlage WiFi Locks**, enter the username and password you
+   use for the Schlage Home app, and click **Done**.
 
-A **Generic Component Lock** device is created for each lock, named after the
-lock in the Schlage app.
-
-## Polling
-
-The Schlage cloud doesn't push changes, so the app polls it. Lock state and
-access codes are checked on separate schedules, both set in the app:
-
-| Setting | Default | Options | What it fetches |
-| --- | --- | --- | --- |
-| Check lock state and activity every | 1 minute | 1, 5, 10, 15, 30 min, 1 hour | lock state + new activity log entries (2 calls per lock, plus 1 for the account) |
-| Check access codes every | 1 hour | 15, 30 min, 1, 3, 6, 12 hours, daily, never | access codes (1 call per lock) |
-
-Clicking **Done** in the app, or **Refresh** on a lock device, refreshes everything at
-once. **Get Codes** on a lock device reads its codes straight away. The app logs in only
-when its login token is close to expiring, not on every poll.
+A lock device is created for each lock, named after the lock in the Schlage app.
 
 ## Features
 
@@ -56,6 +49,33 @@ when its login token is close to expiring, not on every poll.
   removes a code by position. Adding codes from Hubitat isn't supported yet:
   add them in the Schlage Home app.
 - Optional names for Apple Home Key users, so log entries show who used them.
+- Health: `healthStatus` (online/offline) with a reason, last successful update,
+  battery and **Ping** on each lock, plus login and polling status on the app page.
+  See [Health](#health).
+
+## Health
+
+Use these to check the integration is working:
+
+| Where | What it shows |
+| --- | --- |
+| Lock device `healthStatus` | `online` / `offline`. Changes only when health changes, so a healthy lock creates no health events. Use it in Rule Machine, Device Watchdog, etc. |
+| Lock device `healthReason` | Why it's offline, e.g. `Schlage login failing: … Incorrect username or password.`, `no update from the Schlage cloud since …`, `lock is not connected to the Schlage cloud (check its WiFi)`, `lock is in Bluetooth mode`. Empty when online. |
+| Lock device **Data** → `lastUpdate` | Time of the last successful update from the Schlage cloud. It's a data value rather than an attribute, so it doesn't add an event on every poll. |
+| Lock device `battery` | Battery % reported by the lock. |
+| Lock device **Ping** | Polls the Schlage cloud now and logs the lock's health and last update time. |
+| App page → **Status** | Last successful login, lock-state check and access-code check, with the current error and when it started failing, plus each lock's health, battery and last update. |
+| App name in the Apps list | `(online)`, `(n of m offline)` or `(offline)`. |
+
+A lock goes `offline` when it has had no successful update for longer than
+**Mark a lock offline after no successful update for**. The default, **Auto**, is
+3 missed checks and at least 5 minutes. A lock also goes offline straight away if
+Schlage reports it isn't connected to WiFi or is in Bluetooth mode. The app's own
+status turns `offline` as soon as a Schlage login or lock-state check fails, so you
+can see a problem before the locks time out.
+
+The `healthStatus`/`healthReason` attributes, `battery` and **Ping** need the
+**Schlage WiFi Lock** driver. With Generic Component Lock, use the app page status.
 
 ## Lock / Unlock Method
 
@@ -89,6 +109,11 @@ generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
 - **The same activity log lines repeat every minute.** Fixed in 1.1.0. With more
   than one lock, older versions tracked the last log entry for only one lock.
   Logs are now tracked per lock and printed oldest first with the lock's name.
+- **Locks never went offline when the Schlage login stopped working.** Fixed
+  in 1.1.0. Older versions only wrote login errors to the debug log and then kept
+  using a missing or expired token. Login failures now show on the app page,
+  set the locks' `healthReason`, and mark them offline after the threshold. A token
+  the Schlage cloud rejects (HTTP 401) is dropped and the next check logs in again.
 - **Get Codes seems to do nothing.** Fixed in 1.1.0. Older versions read the
   codes into app state but never put them on the lock device or logged them.
 - **Debug logs showed your password or tokens.** Older versions logged the
@@ -106,7 +131,7 @@ generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
 
 - Cloud only: it needs internet access and the Schlage cloud service.
 - Polls (every minute by default), so changes made at the lock can take up to one polling interval to show.
-- No battery level, auto-lock or beeper settings yet.
+- No auto-lock or beeper settings yet.
 
 ## Credits
 
