@@ -20,6 +20,9 @@
  *          activity logs per lock (logs were re-reported every minute with more
  *          than one lock), prints them oldest first, and knows all of pyschlage's
  *          log event codes (e.g. 41 "Reset source" was logged as "null").
+ *          Get Codes now fills the lock device's lockCodes/codeLength/maxCodes.
+ *          Debug logging no longer prints the Schlage password, login/lock
+ *          tokens, emails or access codes.
  *          Device-type and lockState handling ported from pyschlage
  *          (https://github.com/dknowles2/pyschlage, Apache-2.0).
  *
@@ -204,12 +207,7 @@ def AWSSRP(username, password, pool_id, client_id, pool_region=null,
     result.small_a_value = generate_random_small_a(result)
     //result.small_a_value = hex_to_long("e1f972ab6dfd40f89b3163b2aad41608261bbc7a12e95e4a0b44dc0aefa190d0ba53cb3bea2cbb22db33fa3e2992ea759bc0c3dc60e56b0d33bb2202151d0ae8aea4c7c543c00769822a50e7f653c60649c8ad32399671988ba69ee4a1b4b259a8569efb168e96e852e249b6fe5bbea249bf0e98748d895f15f06a4002367c3e")
     result.large_a_value = calculate_a(result)
-    debug("large_a_value is ${result.large_a_value}")
     return result
-}
-
-def dumpsrp(awssrp) {
-    return "${awssrp.username}\n${awssrp.password}\n${awssrp.pool_id}\n${awssrp.client_id}\n${awssrp.client_secret}\n${awssrp.client}\n${awssrp.pool_region}\n${awssrp.big_n.toString(16)}\n${awssrp.g.toString(16)}\n${awssrp.k.toString(16)}\n${awssrp.small_a_value.toString(16)}\n${awssrp.large_a_value.toString(16)}"
 }
 
 def byte[] byteRange(biBytes, start, end) {
@@ -318,10 +316,7 @@ def calculate_u(big_a, big_b) {
     :param {Long integer} big_b Server B value.
     :return {Long integer} Computed U value.
     */
-    debug("hex_big_a : "+pad_hex(big_a))
-    debug("hex_big_b : "+pad_hex(big_b))
     def u_hex_hash = hex_hash(pad_hex(big_a) + pad_hex(big_b))
-    debug("hex_u : "+u_hex_hash)
     return hex_to_long(u_hex_hash)
 }
 
@@ -341,10 +336,7 @@ def calculate_a(awssrp) {
     :param {Long integer} a Randomly generated small A.
     :return {Long integer} Computed large A.
     */
-    debug("hex_small_a : "+pad_hex(awssrp.small_a_value))
-    debug("hex_big_n : "+pad_hex(awssrp.big_n))
     def big_a = awssrp.g.modPow(awssrp.small_a_value, awssrp.big_n)
-    debug("hex_big_a : "+pad_hex(big_a))
     // safety check
     if (big_a.mod(awssrp.big_n) == 0) {
         throw ValueError('Safety check for A failed')
@@ -364,16 +356,11 @@ def get_password_authentication_key(awssrp, username, password, server_b_value, 
     def u_value = calculate_u(awssrp.large_a_value, server_b_value)
     if (u_value == 0) throw ValueError('U cannot be zero.')
     def username_password = "${awssrp.pool_id}${username}:${password}"
-    debug(username_password)
     def username_password_hash = hash_sha256(username_password.getBytes('utf-8'))
-    debug("user_pass_hash : "+username_password_hash)
     def x_value = hex_to_long(hex_hash(pad_hex(salt) + username_password_hash))
     def g_mod_pow_xn = awssrp.g.modPow(x_value, awssrp.big_n)
     def int_value2 = server_b_value - awssrp.k * g_mod_pow_xn
     def s_value = int_value2.modPow(awssrp.small_a_value + u_value * x_value, awssrp.big_n)
-    debug("small_a_value : "+long_to_hex(awssrp.small_a_value))
-    debug("s_value : "+long_to_hex(s_value))
-    debug("u_value : "+long_to_hex(u_value))
     def hkdf = compute_hkdf(bytesFromHexString(pad_hex(s_value)),
                         bytesFromHexString(pad_hex(long_to_hex(u_value))))
     return hkdf
@@ -416,14 +403,11 @@ def process_challenge(challenge_parameters) {
     def timestamp = get_utc_timestamp()
     def hkdf = get_password_authentication_key(awssrp, user_id_for_srp,
                                                 awssrp.password, hex_to_long(srp_b_hex), salt_hex)
-    debug("hkdf is ${hkdf.encodeHex()}")
     def secret_block_bytes = secret_block_b64.decodeBase64()
     def msg = concat_bytes(awssrp.pool_id.getBytes('utf-8'), user_id_for_srp.getBytes('utf-8'),
         secret_block_bytes, timestamp.getBytes('utf-8'))
-    debug("msg is ${msg.encodeHex()}")
     def hmac_obj = hmac_sha256(hkdf, msg)
     def signature_string = hmac_obj.encodeBase64().toString()
-    debug("signature is ${signature_string}")
     def response = ['TIMESTAMP': timestamp,
                 'USERNAME': user_id_for_srp,
                 'PASSWORD_CLAIM_SECRET_BLOCK': secret_block_b64,
@@ -444,7 +428,7 @@ def aws_cognito(awssrp, method, data=null, closure) {
        // uri = "https://webhook.site/f4b6fbca-e579-443b-bc8a-c307a07084ac"
     }
 
-    debug("aws cognito uri: ${uri} --- data: ${data}")
+    debug("aws cognito ${method}")
     if(data) {
         try {
             httpPost([uri: uri, headers: headers, body: JsonOutput.toJson(data), textParser: true], closure)
@@ -486,7 +470,6 @@ def renew_access_token() {
     ]
     aws_cognito(awssrp, 'InitiateAuth', data, { 
         def body = it.data.text
-        debug(body)
         jslurp = new JsonSlurper()
         def tokens = jslurp.parseText(body)
         state.tokens = tokens['AuthenticationResult']
@@ -665,11 +648,12 @@ def update_access_codes(deviceId=null) {
                 }
                 state.locks[id].codes = codes
             }
+            publish_codes(id)
         } catch (e) {
             logError("update_access_codes", "failed to read access codes for ${state.locks[id]?.name} (${id}): ${e}")
         }
     }
-    debug(state.locks)
+    debug(redact(state.locks))
 }
 
 def is_wifi(deviceId) {
@@ -679,6 +663,14 @@ def is_wifi(deviceId) {
     // is only a fallback for state saved before 1.1.0 or a device missing devicetypeId.
     def ids = [lock.type, lock.model].findAll { it }.collect { it.toString().toLowerCase().replaceAll(/\s/, '') }
     return ids.any { id -> WIFI_DEVICE_TYPES().any { id.startsWith(it) } }
+}
+
+// Strip secrets and personal data before anything is written to the debug log.
+def SENSITIVE_KEYS() { ['cat', 'sat', 'email', 'accesscode', 'code', 'macaddress', 'serialnumber', 'physicalid', 'deviceuid', 'password', 'accesstoken', 'refreshtoken', 'idtoken'] }
+def redact(obj) {
+    if(obj instanceof Map) return obj.collectEntries { k, v -> [(k): (k?.toString()?.toLowerCase() in SENSITIVE_KEYS() ? 'REDACTED' : redact(v))] }
+    if(obj instanceof List) return obj.collect { redact(it) }
+    return obj
 }
 
 def lock_state_value(lockState) {
@@ -692,7 +684,7 @@ def update_locks() {
     state.locks = state.locks ?: [:]
     schlage_api("devices", null, null) {
         def json = it.data
-        debug(json)
+        debug(redact(json))
         json.each { dev ->
             // One bad lock must not stop the rest of the account from refreshing.
             try {
@@ -705,7 +697,7 @@ def update_locks() {
         def current = json.collect { it.deviceId }
         (state.locks.keySet().toList() - current).each { state.locks.remove(it) }
     }
-    debug(state.locks)
+    debug(redact(state.locks))
 }
 
 def update_lock(dev) {
@@ -734,6 +726,7 @@ def update_lock(dev) {
         model: dev.modelName ?: '',
         type: type,
         bridge: dev.relatedDevices ? dev.relatedDevices[0].deviceId : null,
+        maxCodes: dev.attributes?.maxUserCodes,
         // keep the access codes from the last refresh so log entries can name them
         codes: state.locks[deviceId]?.codes ?: [:],
         users: users
@@ -773,10 +766,8 @@ def authenticate_user() {
         AuthParameters: auth_params,
         ClientId: awssrp.client_id
     ]
-    debug(data)
     aws_cognito(awssrp, 'InitiateAuth', data, { 
         def body = it.data.text
-        debug(body)
         jslurp = new JsonSlurper()
         def response = jslurp.parseText(body)
         it.headers.each { header ->
@@ -791,7 +782,6 @@ def authenticate_user() {
             ]
             aws_cognito(awssrp, 'RespondToAuthChallenge', data, {  
                 body = it.data.text
-                debug(body)
                 def tokens = jslurp.parseText(body)
                 if (tokens.get('ChallengeName') == NEW_PASSWORD_REQUIRED_CHALLENGE()) throw Exception('Change password before authenticating')
                 state.tokens = tokens['AuthenticationResult']
@@ -902,7 +892,26 @@ def componentLock(cd) {
 }
 
 def componentGetCodes(cd) {
+    ensure_access_token()
     update_access_codes(cd.deviceNetworkId)
+    def codes = state.locks[cd.deviceNetworkId]?.codes ?: [:]
+    log.info("[Schlage Locks] ${cd.displayName}: ${codes.size()} access code(s): ${codes.values().sort { it.position }.collect { "${it.position}=${it.name}${it.disabled ? ' (disabled)' : ''}" }.join(', ')}")
+}
+
+// Push the lock's access codes to its device in Hubitat's Lock Codes format:
+// lockCodes = {"<position>": {"name": "...", "code": "...."}}
+def publish_codes(deviceId) {
+    def child = getChildDevice(deviceId)
+    def lock = state.locks[deviceId]
+    if(!child || !lock) return
+    def lockCodes = [:]
+    (lock.codes ?: [:]).values().sort { it.position }.each {
+        lockCodes["${it.position}"] = [name: it.name, code: "${it.code}"]
+    }
+    child.sendEvent(name: 'lockCodes', value: JsonOutput.toJson(lockCodes))
+    def lengths = lockCodes.values().collect { it.code.length() }.unique()
+    if(lengths.size() == 1) child.sendEvent(name: 'codeLength', value: lengths[0])
+    if(lock.maxCodes) child.sendEvent(name: 'maxCodes', value: lock.maxCodes)
 }
 
 def componentDeleteCode(cd, position) {
@@ -922,9 +931,7 @@ def componentRefresh(cd) {
 def refresh(force=false) {
     debug("refreshing Schlage Locks...")
     state.awssrp = AWSSRP(username, password, POOL_ID(), CLIENT_ID(), POOL_REGION(), SERVICE_NAME(), CLIENT_SECRET())
-    debug(dumpsrp(state.awssrp))
     ensure_access_token()
-    debug(state.tokens)
     update_locks()
     update_access_codes()
 }

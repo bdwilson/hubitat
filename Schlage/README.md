@@ -36,7 +36,11 @@ lock in the Schlage app. Lock state is polled every minute.
   | unknown / invalid | `unknown` |
 
 - Logs each lock's new activity (who locked or unlocked it and how) at info level, oldest first, using Schlage's full list of event codes.
-- Reads access codes and can delete them.
+- Access codes: **Get Codes** (and every refresh) fills the lock device's
+  `lockCodes` attribute (`{"<position>": {"name": ..., "code": ...}}`), plus
+  `codeLength` and `maxCodes`, and logs the code names. **Delete Code**
+  removes a code by position. Adding codes from Hubitat isn't supported yet:
+  add them in the Schlage Home app.
 - Optional names for Apple Home Key users, so log entries show who used them.
 
 ## Lock / Unlock Method
@@ -71,6 +75,12 @@ generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
 - **The same activity log lines repeat every minute.** Fixed in 1.1.0. With more
   than one lock, older versions tracked the last log entry for only one lock.
   Logs are now tracked per lock and printed oldest first with the lock's name.
+- **Get Codes seems to do nothing.** Fixed in 1.1.0. Older versions read the
+  codes into app state but never put them on the lock device or logged them.
+- **Debug logs showed your password or tokens.** Older versions logged the
+  Schlage password, login tokens and lock tokens with debugging on. 1.1.0
+  removes those lines and redacts tokens, emails and codes from debug output.
+  If you ever shared logs from an older version, change your Schlage password.
 - **Warning that a lock is "in Bluetooth mode".** Its `devicetypeId` ends in
   `ble`, which means it isn't connected to the Schlage cloud. Its state may be
   out of date and commands won't reach it. Reconnect it to WiFi in the Schlage
