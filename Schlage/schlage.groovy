@@ -776,6 +776,9 @@ def update_lock(dev) {
         lastOk: now(),
         // keep the access codes from the last refresh so log entries can name them
         codes: state.locks[deviceId]?.codes ?: [:],
+        stateInterval: state.locks[deviceId]?.stateInterval,
+        codesInterval: state.locks[deviceId]?.codesInterval,
+        selfPolling: state.locks[deviceId]?.selfPolling,
         users: users
     ]
     def child = createChildDevice(dev.name, deviceId)
@@ -862,7 +865,8 @@ def health_summary() {
     state.locks?.each { id, l ->
         def color = l.health == 'online' ? 'green' : 'red'
         rows << "<b>${l.name}</b> (${l.model}): <span style='color:${color}'>${l.health ?: 'unknown'}</span>" +
-            "${l.healthReason ? ' - ' + l.healthReason : ''}, battery ${l.battery ?: '?'}%, last update ${fmt_time(l.lastOk)}"
+            "${l.healthReason ? ' - ' + l.healthReason : ''}, battery ${l.battery ?: '?'}%, last update ${fmt_time(l.lastOk)}" +
+            ", checked every ${l.stateInterval ?: '?'} min${l.selfPolling == false ? ' (Generic Component Lock, set below)' : ''}"
     }
     return rows.join('<br>')
 }
@@ -887,10 +891,13 @@ def mainPage(){
             input "debugMode", "bool", title: "Enable debugging", defaultValue: true
             input "allowUnlock", "bool", title: "Allow Unlocking", defaultValue: true
             input "lockMethod", "enum", title: "Lock/Unlock Method", options: ['auto', 'put', 'post'], defaultValue: 'auto'
-            input "stateInterval", "enum", title: "Check lock state and activity every", defaultValue: '1',
-                options: ['1': '1 minute', '5': '5 minutes', '10': '10 minutes', '15': '15 minutes', '30': '30 minutes', '60': '1 hour']
-            input "codesInterval", "enum", title: "Check access codes every", defaultValue: '60',
-                options: ['15': '15 minutes', '30': '30 minutes', '60': '1 hour', '180': '3 hours', '360': '6 hours', '720': '12 hours', '1440': 'Daily', '0': 'Never (only on Get Codes / Refresh)']
+            paragraph "How often each lock is checked is set on the lock's device page (Preferences), with the Schlage WiFi Lock driver."
+            if(state.locks?.any { id, l -> l.selfPolling == false }) {
+                input "stateInterval", "enum", title: "Check lock state and activity every (locks using Generic Component Lock)", defaultValue: '1',
+                    options: ['1': '1 minute', '5': '5 minutes', '10': '10 minutes', '15': '15 minutes', '30': '30 minutes', '60': '1 hour']
+                input "codesInterval", "enum", title: "Check access codes every (locks using Generic Component Lock)", defaultValue: '60',
+                    options: ['15': '15 minutes', '30': '30 minutes', '60': '1 hour', '180': '3 hours', '360': '6 hours', '720': '12 hours', '1440': 'Daily', '0': 'Never (only on Get Codes / Refresh)']
+            }
             input "offlineAfter", "enum", title: "Mark a lock offline after no successful update for", defaultValue: 'auto',
                 options: ['auto': 'Auto (3 missed checks, at least 5 minutes)', '15': '15 minutes', '30': '30 minutes', '60': '1 hour', '180': '3 hours', '360': '6 hours']
         }
@@ -943,9 +950,15 @@ def updated() {
         state.remove('awssrp')
     }
     updateAppleKeys()
+    state.remove('genericSchedKey')
     refresh()
-    schedule_every(stateInterval ?: '1', 'refresh_state')
-    schedule_every(codesInterval ?: '60', 'refresh_codes')
+    sync_children()
+    // Each lock polls on its own schedule (set on the lock device). The app only
+    // re-reads the account hourly to pick up added/removed/renamed locks, and
+    // re-checks health every 5 minutes (no cloud calls) so a lock whose polling
+    // stopped is still noticed.
+    schedule_every('60', 'sync_account')
+    runEvery5Minutes('update_health')
 }
 
 // Schedules handler every <minutes> minutes ('0' = never). Offsets the start
@@ -1022,7 +1035,7 @@ def componentDeleteCode(cd, position) {
 }
 
 def componentPing(cd) {
-    refresh_state()
+    componentPollState(cd)
     def l = state.locks[cd.deviceNetworkId]
     log.info("[Schlage Locks] ping ${cd.displayName}: ${l?.health ?: 'unknown'}${l?.healthReason ? ' - ' + l.healthReason : ''}, last update ${fmt_time(l?.lastOk)}")
 }
@@ -1039,7 +1052,8 @@ def refresh() {
     update_health()
 }
 
-// Scheduled: lock state and activity logs.
+// Lock state and activity logs for the whole account. (Also the handler name
+// used by 1.1.0 betas' schedule, which keeps running until the app is saved.)
 def refresh_state() {
     debug("refreshing lock state...")
     run_poll('poll') { update_locks() }
@@ -1050,6 +1064,103 @@ def refresh_state() {
 def refresh_codes() {
     debug("refreshing access codes...")
     run_poll('codes') { update_access_codes() }
+}
+
+// Scheduled hourly: whole account - finds added/removed/renamed locks.
+def sync_account() {
+    debug("syncing Schlage account...")
+    run_poll('poll') { update_locks() }
+    sync_children()
+    update_health()
+}
+
+// True if the lock's device uses the Schlage WiFi Lock driver, which schedules
+// its own polling. Generic Component Lock devices are polled by the app.
+def self_polling(child) {
+    try { return child?.hasCommand('ping') ? true : false } catch (e) { return false }
+}
+
+// Make sure every Schlage WiFi Lock device has its polling scheduled, record each
+// lock's intervals for health checks, and poll Generic Component Lock devices
+// from the app.
+def sync_children() {
+    def generic = []
+    state.locks?.each { id, l ->
+        def child = getChildDevice(id)
+        if(!child) return
+        if(self_polling(child)) {
+            try {
+                def iv = child.syncSchedules(false)
+                l.stateInterval = iv?.state
+                l.codesInterval = iv?.codes
+                l.selfPolling = true
+            } catch (e) {
+                logError("sync_children", "couldn't schedule polling on ${child.displayName}: ${e}")
+            }
+        } else {
+            l.selfPolling = false
+            l.stateInterval = (stateInterval ?: '1') as int
+            l.codesInterval = (codesInterval ?: '60') as int
+            generic << id
+        }
+    }
+    // Fallback polling for Generic Component Lock devices, using the app's settings.
+    def key = generic ? "${stateInterval ?: '1'}/${codesInterval ?: '60'}" : 'none'
+    if(state.genericSchedKey != key) {
+        unschedule('poll_generic_state')
+        unschedule('poll_generic_codes')
+        if(generic) {
+            log.info("[Schlage Locks] ${generic.size()} lock(s) use Generic Component Lock and are polled by the app; switch them to the Schlage WiFi Lock driver to set polling per lock")
+            schedule_every(stateInterval ?: '1', 'poll_generic_state')
+            schedule_every(codesInterval ?: '60', 'poll_generic_codes')
+        }
+        state.genericSchedKey = key
+    }
+}
+
+def generic_lock_ids() {
+    return state.locks?.findAll { id, l -> !l.selfPolling }?.keySet()?.toList() ?: []
+}
+
+def poll_generic_state() {
+    def ids = generic_lock_ids()
+    if(!ids) return
+    run_poll('poll') { ids.each { update_single_lock(it) } }
+    update_health()
+}
+
+def poll_generic_codes() {
+    def ids = generic_lock_ids()
+    if(!ids) return
+    run_poll('codes') { ids.each { update_access_codes(it) } }
+}
+
+// State and activity for one lock (GET devices/{id}, same document as in the list).
+def update_single_lock(id) {
+    schlage_api("devices/${id}", null, 'GET') {
+        def dev = it.data
+        if(dev?.deviceId) update_lock(dev)
+    }
+}
+
+// Called by a Schlage WiFi Lock device on its own schedule.
+def componentPollState(cd) {
+    run_poll('poll') { update_single_lock(cd.deviceNetworkId) }
+    update_health()
+}
+
+def componentPollCodes(cd) {
+    run_poll('codes') { update_access_codes(cd.deviceNetworkId) }
+}
+
+// A Schlage WiFi Lock device's polling preferences changed.
+def componentSetIntervals(cd, stateMin, codesMin) {
+    def l = state.locks?.get(cd.deviceNetworkId)
+    if(!l) return
+    l.stateInterval = stateMin
+    l.codesInterval = codesMin
+    l.selfPolling = true
+    log.info("[Schlage Locks] ${cd.displayName}: checking lock state every ${stateMin} min, access codes ${codesMin ? 'every ' + codesMin + ' min' : 'only on request'}")
 }
 
 // Log in if needed, run the work and record success or failure for health.
@@ -1088,10 +1199,12 @@ def health_fail(what, msg) {
     logError(what, msg)
 }
 
-// Offline after this long without a successful update; 'auto' = 3 missed polls, at least 5 minutes.
-def offline_after_ms() {
+// Offline after this long without a successful update; 'auto' = 3 of that
+// lock's missed checks, at least 5 minutes.
+def offline_after_ms(lock = null) {
     def setting = offlineAfter ?: 'auto'
-    def minutes = setting == 'auto' ? Math.max(3 * ((stateInterval ?: '1') as int), 5) : (setting as int)
+    def interval = (lock?.stateInterval ?: stateInterval ?: 1) as int
+    def minutes = setting == 'auto' ? Math.max(3 * interval, 5) : (setting as int)
     return minutes * 60000L
 }
 
@@ -1108,10 +1221,12 @@ def fmt_time(ms) {
 // Work out each lock's healthStatus and the app's overall status. Sends events
 // only on a change, so a healthy system generates no health events at all.
 def update_health() {
-    def maxAge = offline_after_ms()
     def h = state.health ?: [:]
     def onlineCount = 0
+    def appMaxAge = offline_after_ms()
     state.locks?.each { id, l ->
+        def maxAge = offline_after_ms(l)
+        if(maxAge > appMaxAge) appMaxAge = maxAge
         def reason = ''
         if(!l.lastOk || now() - (l.lastOk as Long) > maxAge) {
             reason = h.loginError ? "Schlage login failing: ${h.loginError}" :
@@ -1135,7 +1250,7 @@ def update_health() {
         if(child && child.currentValue('healthReason') != reason) child.sendEvent(name: 'healthReason', value: reason)
     }
     def total = state.locks?.size() ?: 0
-    def appOk = h.pollOk && now() - (h.pollOk as Long) <= maxAge && !h.loginError
+    def appOk = h.pollOk && now() - (h.pollOk as Long) <= appMaxAge && !h.loginError && !h.pollError
     def status = !appOk ? 'offline' : onlineCount < total ? "${total - onlineCount} of ${total} offline" : 'online'
     if(state.appHealth != status) {
         state.appHealth = status
