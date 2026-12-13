@@ -30,6 +30,35 @@ behind Home Assistant's Schlage integration.
 
 A lock device is created for each lock, named after the lock in the Schlage app.
 
+## Polling
+
+The Schlage cloud doesn't push changes, so the locks are polled. **Each lock sets
+its own schedule** on its device page under **Preferences** (Schlage WiFi Lock
+driver), with separate intervals for lock state and access codes:
+
+| Device preference | Default | Options | What it fetches |
+| --- | --- | --- | --- |
+| Check lock state and activity every | 1 minute | 1, 5, 10, 15, 30 min, 1 hour | that lock's state + new activity log entries (2 calls) |
+| Check access codes every | 1 hour | 15, 30 min, 1, 3, 6, 12 hours, daily, never | that lock's access codes (1 call) |
+
+So a busy front door can be checked every minute while a rarely used side door
+is checked every 30 minutes. The schedules run on the device and only fetch that
+lock.
+
+The app also:
+
+- re-reads the whole account **hourly** (and when you click **Done**) to pick up
+  locks you added, removed or renamed in the Schlage app.
+- re-checks health every 5 minutes without calling the cloud, so a lock whose
+  polling stopped is still marked offline.
+- polls any lock still on **Generic Component Lock**, which has no preferences, on
+  its own schedule. Those two intervals appear on the app page only while such a
+  lock exists.
+
+**Refresh** on a lock device or **Done** in the app refreshes everything at once,
+**Ping** checks that one lock now, and **Get Codes** reads its codes now. The app
+logs in only when its login token is close to expiring, not on every poll.
+
 ## Features
 
 - Lock / unlock (you can turn off **Allow Unlocking** to block unlocks).
@@ -68,14 +97,17 @@ Use these to check the integration is working:
 | App name in the Apps list | `(online)`, `(n of m offline)` or `(offline)`. |
 
 A lock goes `offline` when it has had no successful update for longer than
-**Mark a lock offline after no successful update for**. The default, **Auto**, is
-3 missed checks and at least 5 minutes. A lock also goes offline straight away if
+**Mark a lock offline after no successful update for** (app setting). The default,
+**Auto**, is 3 of *that lock's* missed checks and at least 5 minutes. A lock
+checked every 1 minute goes offline after 5 minutes, one checked every 30 minutes
+after 90. A lock also goes offline straight away if
 Schlage reports it isn't connected to WiFi or is in Bluetooth mode. The app's own
 status turns `offline` as soon as a Schlage login or lock-state check fails, so you
 can see a problem before the locks time out.
 
-The `healthStatus`/`healthReason` attributes, `battery` and **Ping** need the
-**Schlage WiFi Lock** driver. With Generic Component Lock, use the app page status.
+The `healthStatus`/`healthReason` attributes, `battery`, **Ping** and per-lock
+polling need the **Schlage WiFi Lock** driver. With Generic Component Lock, use the
+app page status.
 
 ## Lock / Unlock Method
 

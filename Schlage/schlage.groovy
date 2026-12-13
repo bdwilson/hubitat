@@ -35,6 +35,10 @@
  *          app page and in the app label. Schlage login failures are now
  *          reported instead of silently swallowed, and a rejected (401) token
  *          forces a fresh login.
+ *          Polling intervals moved to each lock's device Preferences (the
+ *          Schlage WiFi Lock driver schedules its own polls of that lock only);
+ *          the app re-syncs the account hourly, re-checks health every 5 min
+ *          and polls Generic Component Lock devices itself.
  *          Device-type and lockState handling ported from pyschlage
  *          (https://github.com/dknowles2/pyschlage, Apache-2.0).
  *
