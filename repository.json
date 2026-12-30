@@ -163,6 +163,17 @@
       ],
       "location": "https://raw.githubusercontent.com/bdwilson/hubitat/master/Volvo/packageManifest.json",
       "description": "Native Volvo integration via the Volvo Connected Vehicle API (OAuth2/PKCE, no external server) - lock/unlock, battery/fuel/range, charging status and notifications, doors, windows, tyres, odometer, GPS location, plus engine/climate/honk commands"
+    },
+    {
+      "name": "Schlage WiFi Locks",
+      "category": "Security",
+      "tags": [
+        "Safety & Security",
+        "Doors & Windows",
+        "Monitoring"
+      ],
+      "location": "https://raw.githubusercontent.com/bdwilson/hubitat/master/Schlage/packageManifest.json",
+      "description": "Schlage WiFi locks (Encode, Encode Plus, Encode Lever incl. 2nd/3rd gen, Arrive, Sense Pro, Selene) via the Schlage cloud - lock/unlock, lock state, access codes, activity log, battery, per-lock polling and device health"
     }
   ]
 }
