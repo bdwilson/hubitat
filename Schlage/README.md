@@ -141,6 +141,12 @@ generation number, e.g. `be489wifi`, `be489wb2`, `be489wifi2`, `be489wb3`.
 - **The same activity log lines repeat every minute.** Fixed in 1.1.0. With more
   than one lock, older versions tracked the last log entry for only one lock.
   Logs are now tracked per lock and printed oldest first with the lock's name.
+- **Login fails with "Incorrect username or password" in late December, even
+  though the password is right.** Fixed in 1.1.0. The login signs a timestamp,
+  and older versions wrote its year as the week-based year. From the last Sunday
+  of December until Jan 1 that's next year, so Schlage rejected the signature.
+  Failed logins now also wait before retrying (1, 2, 4 … up to 30 minutes)
+  instead of retrying on every check. Clicking **Done** in the app retries at once.
 - **Locks never went offline when the Schlage login stopped working.** Fixed
   in 1.1.0. Older versions only wrote login errors to the debug log and then kept
   using a missing or expired token. Login failures now show on the app page,

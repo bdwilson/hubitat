@@ -35,6 +35,9 @@
  *          app page and in the app label. Schlage login failures are now
  *          reported instead of silently swallowed, and a rejected (401) token
  *          forces a fresh login.
+ *          Fixes logins failing with "Incorrect username or password" from the
+ *          last Sunday of December until Jan 1: the signed timestamp used the
+ *          week-based year (YYYY). Failed logins now back off (1-30 min).
  *          Polling intervals moved to each lock's device Preferences (the
  *          Schlage WiFi Lock driver schedules its own polls of that lock only);
  *          the app re-syncs the account hourly, re-checks health every 5 min
@@ -397,8 +400,12 @@ def get_secret_hash(awssrp) {
 
 def get_utc_timestamp() {
     final Date date = new Date()
-    final String AWS_FORMAT = "EEE MMM d HH:mm:ss z YYYY";
-    final SimpleDateFormat sdf = new SimpleDateFormat(AWS_FORMAT);
+    // Must be the calendar year (yyyy). "YYYY" is the week-based year, which reads
+    // as next year from the last Sunday of December, so Cognito rejected the
+    // signature as "Incorrect username or password" until Jan 1. English names
+    // regardless of the hub's locale, as Cognito expects ("Wed Dec 30 ...").
+    final String AWS_FORMAT = "EEE MMM d HH:mm:ss 'UTC' yyyy";
+    final SimpleDateFormat sdf = new SimpleDateFormat(AWS_FORMAT, Locale.US);
     final TimeZone utc = TimeZone.getTimeZone("UTC");
     sdf.setTimeZone(utc);
     return sdf.format(date)
@@ -474,13 +481,24 @@ def ensure_access_token() {
     // when there's no token or it's within a minute of expiring.
     def expiresMs = ((state.tokens?.ExpiresIn ?: 0) as Long) * 1000
     if(!state.tokens || !state.access_token_updated || now() - state.access_token_updated > expiresMs - 60000) {
+        // After a failed login, wait before trying again (1, 2, 4 ... 30 min) rather
+        // than hitting Schlage with a bad login on every poll. Saving the app resets it.
+        if(state.loginRetryAt && now() < (state.loginRetryAt as Long)) {
+            throw new Exception("Schlage login failing; next try at ${fmt_time(state.loginRetryAt)}")
+        }
         debug("logging in to Schlage")
         state.awssrp = new_srp()
         try {
             authenticate_user()
+            state.remove('loginFailures')
+            state.remove('loginRetryAt')
         } catch (e) {
             state.remove('tokens')
-            health_fail('login', e.message)
+            def failures = ((state.loginFailures ?: 0) as int) + 1
+            state.loginFailures = failures
+            def waitMin = Math.min(1 << Math.min(failures - 1, 5), 30)
+            state.loginRetryAt = now() + waitMin * 60000L
+            health_fail('login', "${e.message} (retrying in ${waitMin} min)")
             throw e
         }
     } else if(!state.awssrp) {
@@ -948,6 +966,8 @@ def updated() {
     def credHash = hash_sha256("${username}:${password}".getBytes('utf-8'))
     state.remove('last_username')
     state.remove('last_password')
+    state.remove('loginFailures')
+    state.remove('loginRetryAt')
     if(state.cred_hash != credHash) {
         state.cred_hash = credHash
         state.remove('tokens')
