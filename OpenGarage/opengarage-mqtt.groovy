@@ -20,6 +20,8 @@
  *  on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License
  *  for the specific language governing permissions and limitations under the License.
  *
+ *  0.1.2 - commandStatus "ignored" (not "confirmed") when OpenGarage skipped a
+ *          command because it already reports the door in that position.
  *  0.1.1 - Fix duplicate "door is ..." log lines; include the distance reading
  *          when a door never reports open or closed.
  *  0.1.0 - Initial version: MQTT push with HTTP fallback, command confirmation,
@@ -57,7 +59,7 @@ metadata {
         // What OpenGarage reports. "door" shows "stopped" as "open", because
         // Hubitat's door attribute has no stopped value.
         attribute "doorState", "enum", ["closed", "open", "stopped", "closing", "opening", "unknown"]
-        attribute "commandStatus", "enum", ["none", "pending", "confirmed", "failed"]
+        attribute "commandStatus", "enum", ["none", "pending", "confirmed", "ignored", "failed"]
         attribute "distance", "number"
         attribute "vehStatus", "string"
         attribute "rssi", "number"
@@ -120,6 +122,7 @@ void updated() {
 void initialize() {
     unschedule()
     state.remove("pending")
+    state.remove("alreadyThere")
     state.lastReport = state.lastReport ?: 0
     disconnectMqtt()
     if (mqttEnabled()) {
@@ -154,6 +157,8 @@ private void doorCommand(String action) {
     if (txtEnable) log.info "${device.displayName}: ${action} requested"
     String target = (action == "open") ? "open" : "closed"
     state.pending = target
+    // Without Security+, OpenGarage does nothing if it thinks the door is already there
+    state.alreadyThere = toInt(state.secv, 0) == 0 && state.rawDoor == target
     setAttr("commandStatus", "pending")
     if (!send(action, [(action): "1"])) {
         finishCommand("failed")
@@ -250,6 +255,7 @@ void commandTimeout() {
 
 private void finishCommand(String result) {
     state.remove("pending")
+    state.remove("alreadyThere")
     unschedule("commandTimeout")
     setAttr("commandStatus", result)
 }
@@ -424,9 +430,17 @@ private void processReport(Map r) {
     setHealth("online")
 
     state.rawDoor = DOOR_STATES[toInt(r.door, 5)] ?: "unknown"
-    boolean confirmed = state.pending && state.rawDoor == state.pending
+    boolean reached = state.pending && state.rawDoor == state.pending
+    // Our last known state was out of date, so the command had something to do
+    if (state.pending && !reached) state.alreadyThere = false
     renderDoor()
-    if (confirmed) finishCommand("confirmed")
+    if (reached && state.alreadyThere) {
+        log.warn "${device.displayName}: OpenGarage already reports the door ${state.rawDoor}, so it ignored the command. " +
+                 "If that's wrong, fix its door detection (distance or switch sensor)"
+        finishCommand("ignored")
+    } else if (reached) {
+        finishCommand("confirmed")
+    }
 
     if (r.dist != null) setNumber("distance", toInt(r.dist, 0), Math.max(1, toInt(distanceDelta, 5)), "cm")
     if (r.rssi != null) setNumber("rssi", toInt(r.rssi, 0), 6, "dBm")

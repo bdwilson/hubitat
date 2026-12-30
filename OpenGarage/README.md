@@ -8,7 +8,7 @@ Everything stays on your LAN.
 Based on [thebearmay's polling OpenGarage driver](https://github.com/thebearmay/hubitat/blob/main/openGarage.groovy)
 (Apache 2.0). MQTT behavior was checked against the firmware 1.2.7 source.
 
-> **Status:** 0.1.1, early testing. HTTP mode has run on a real hub; MQTT has not yet.
+> **Status:** 0.1.2, early testing. HTTP mode has run on a real hub; MQTT has not yet.
 > Stay within sight of the door while you try it.
 
 ## Install
@@ -37,7 +37,7 @@ Leave the broker blank to use HTTP polling only.
 | --- | --- |
 | `door`, `contact` | Standard garage door and contact sensor, for dashboards, rules and HSM |
 | `doorState` | What OpenGarage reports, including `stopped`. `door` shows `stopped` as `open` |
-| `commandStatus` | `pending`, `confirmed` or `failed`. Trigger a rule on `failed` to hear about a door that didn't close |
+| `commandStatus` | `pending`, `confirmed`, `failed`, or `ignored` (without Security+, OpenGarage skips a command if it already reports the door in that position). Trigger a rule on `failed` to hear about a door that didn't close |
 | `light`, `remoteLock`, `obstruction` | Security+ 1.0/2.0 only |
 | `protocolStatus`, `fault` | Security+ 2.0 only |
 | `vehStatus`, `distance`, `rssi` | From the distance sensor and WiFi |
@@ -71,7 +71,7 @@ separate contact or tilt sensor on the door.
   says `No query response` while `door_valid` is `1`, OpenGarage is only overhearing
   the opener, and it drops door commands. Test with the wall panel disconnected. An
   880LMW on a LiftMaster 98022 has been seen to cause this.
-- **The door moves but `commandStatus` is `failed`** (Security+ set to `None`).
+- **The door moves but `commandStatus` is `failed`, or a command is `ignored` when it shouldn't be** (Security+ set to `None`).
   OpenGarage isn't detecting the door. Compare `dist` in `/jc` with the door open and
   closed, then set **Door Threshold** between the two. If `dist` barely changes, the
   sensor can't see the open door: move it, or use a magnetic switch. **Fix this before
