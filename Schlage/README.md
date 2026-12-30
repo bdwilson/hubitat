@@ -11,13 +11,19 @@ behind Home Assistant's Schlage integration.
 
 ## Install
 
+The easiest way is [Hubitat Package Manager](https://hubitatpackagemanager.hubitatcommunity.com/):
+**Install → Search by Keywords → Schlage**, which installs the app and the driver
+and keeps them updated. If you're switching from schwark's version, you may need to
+remove its HPM package (choose to keep the app and devices) or install by hand.
+Otherwise, install manually:
+
 1. **Drivers Code → New Driver**: paste
-   https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/bold-ride-xl6e1k/Schlage/schlage-lock-driver.groovy
+   https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Schlage/schlage-lock-driver.groovy
    and click **Save**. This is the **Schlage WiFi Lock** device driver. It adds
    health, battery and ping. Without it the app falls back to Hubitat's built-in
    Generic Component Lock.
 2. **Apps Code → New App**: paste
-   https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/bold-ride-xl6e1k/Schlage/schlage.groovy
+   https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Schlage/schlage.groovy
    and click **Save**.
    - **Already using schwark's version?** Open the existing **Schlage WiFi Locks**
      app code, replace it with the file above and click **Save**. The app name and

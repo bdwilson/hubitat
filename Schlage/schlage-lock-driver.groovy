@@ -25,7 +25,7 @@ metadata {
         name: "Schlage WiFi Lock",
         namespace: "bdwilson",
         author: "bdwilson",
-        importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/bold-ride-xl6e1k/Schlage/schlage-lock-driver.groovy"
+        importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Schlage/schlage-lock-driver.groovy"
     ) {
         capability "Actuator"
         capability "Lock"
