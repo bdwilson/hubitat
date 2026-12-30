@@ -20,6 +20,8 @@
  *  on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License
  *  for the specific language governing permissions and limitations under the License.
  *
+ *  0.1.1 - Fix duplicate "door is ..." log lines; include the distance reading
+ *          when a door never reports open or closed.
  *  0.1.0 - Initial version: MQTT push with HTTP fallback, command confirmation,
  *          contact sensor, Security+ light/lock/obstruction, health status.
  */
@@ -235,7 +237,12 @@ void pendingPoll() {
 
 void commandTimeout() {
     if (!state.pending) return
-    log.warn "${device.displayName}: door did not report ${state.pending} in time (now ${state.rawDoor ?: 'unknown'})"
+    String hint = ""
+    if (toInt(state.secv, 0) == 0) {
+        hint = ". Distance reads ${device.currentValue('distance') ?: 'unknown'} cm; if the door did move, " +
+               "check OpenGarage's door threshold and sensor position before sending another command"
+    }
+    log.warn "${device.displayName}: door did not report ${state.pending} in time (now ${state.rawDoor ?: 'unknown'})${hint}"
     finishCommand("failed")
     renderDoor()
     refresh()
@@ -463,7 +470,8 @@ private void renderDoor() {
 private void setHealth(String value) { setAttr("healthStatus", value) }
 
 private void setAttr(String name, String value, String type = null) {
-    if (device.currentValue(name)?.toString() == value) return
+    // true = skip the cache, which can be stale when two callbacks run back to back
+    if (device.currentValue(name, true)?.toString() == value) return
     String text = "${device.displayName} ${name} is ${value}"
     if (txtEnable) log.info text
     Map evt = [name: name, value: value, descriptionText: text]

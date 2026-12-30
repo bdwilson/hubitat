@@ -8,7 +8,7 @@ Everything stays on your LAN.
 Based on [thebearmay's polling OpenGarage driver](https://github.com/thebearmay/hubitat/blob/main/openGarage.groovy)
 (Apache 2.0). MQTT behavior was checked against the firmware 1.2.7 source.
 
-> **Status:** 0.1.0, tested against a simulated hub only, not yet on a real one.
+> **Status:** 0.1.1, early testing. HTTP mode has run on a real hub; MQTT has not yet.
 > Stay within sight of the door while you try it.
 
 ## Install
@@ -67,6 +67,18 @@ separate contact or tilt sensor on the door.
   5. If status works but commands don't, use **Options → Basic → Regenerate Sec+ 2 Client ID**.
 
   `door_valid: 0` in `/jc` means no status is coming from the opener, which points to wiring or the Security+ version.
+- **Security+ 2.0 only updates when someone uses the wall button.** If `recovery_status`
+  says `No query response` while `door_valid` is `1`, OpenGarage is only overhearing
+  the opener, and it drops door commands. Test with the wall panel disconnected. An
+  880LMW on a LiftMaster 98022 has been seen to cause this.
+- **The door moves but `commandStatus` is `failed`** (Security+ set to `None`).
+  OpenGarage isn't detecting the door. Compare `dist` in `/jc` with the door open and
+  closed, then set **Door Threshold** between the two. If `dist` barely changes, the
+  sensor can't see the open door: move it, or use a magnetic switch. **Fix this before
+  using `open` or `close` again.** In this mode both just press the button, so `open`
+  on a door wrongly shown as closed will close it.
+- **MQTT "Unable to connect to server".** Nothing answered at that broker address and
+  port. Check that the broker is running and that both match.
 - **MQTT is slow to return after a hub or broker restart.** OpenGarage waits 1 to 10
   minutes between failed reconnects. Meanwhile the driver polls over HTTP every
   minute and sends commands over HTTP, if the IP address and device key are set.
