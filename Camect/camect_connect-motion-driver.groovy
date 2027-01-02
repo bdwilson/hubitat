@@ -1,6 +1,6 @@
 /**
  *  Hubitat Device Handler: Camect Motion Driver
- *  Version: 1.3.2.2
+ *  Version: 1.3.2.3
  */
 metadata {
   definition (name: "Camect Motion and Alerting", 
@@ -40,7 +40,7 @@ def updateStatus(state, time, json) {
 
   TimeZone.getTimeZone('UTC')
   Date date = new Date()
-  String newdate = date.format("YYYY-MM-dd HH:mm:ss")
+  String newdate = date.format("yyyy-MM-dd HH:mm:ss")
     
   //parent.ifDebug("Scheduling close of ${name} in ${time}")
   unschedule(inactive)
@@ -59,7 +59,7 @@ def on() {
         parent.sendCommand('/EnableAlert', params) 
         sendEvent(name: "switch", value: "on", descriptionText: "Enabling alerts for ${device.name}")
         date = new Date()
-        String newdate = date.format("YYYY-MM-dd HH:mm:ss")
+        String newdate = date.format("yyyy-MM-dd HH:mm:ss")
         sendEvent (name: "timestamp", value: "${newdate}",descriptionText: "Notifications turned on at ${newdate}", displayed: true)       
 }
 def off() {
@@ -68,7 +68,7 @@ def off() {
         sendEvent(name: "switch", value: "off", descriptionText: "Enabling alerts for ${device.name}")
 
         date = new Date()
-        String newdate = date.format("YYYY-MM-dd HH:mm:ss")
+        String newdate = date.format("yyyy-MM-dd HH:mm:ss")
         sendEvent (name: "timestamp", value: "${newdate}",descriptionText: "Notifications turned off at ${newdate}", displayed: true)   
 }
 
@@ -79,7 +79,7 @@ def inactive() {
       sendEvent (name: "motion", value: "inactive", descriptionText: "Motion Has Stopped")
 
       date = new Date()
-      String newdate = date.format("YYYY-MM-dd HH:mm:ss")
+      String newdate = date.format("yyyy-MM-dd HH:mm:ss")
       sendEvent (name: "timestamp", value: "${newdate}",descriptionText: "${newdate}", displayed: true)    
 }
 

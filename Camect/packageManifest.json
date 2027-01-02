@@ -1,12 +1,12 @@
 {
   "packageName": "Camect Connect",
   "author": "Brian Wilson",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "minimumHEVersion": "0.0",
   "documentationLink": "https://github.com/bdwilson/hubitat/tree/master/Camect/README.md",
   "communityLink": "https://community.hubitat.com/t/release-camect-connect/43837",
-  "dateReleased": "2022-08-23",
-  "releaseNotes": "Added , [] to LastMessage and object when motion inactive, to allow for conditionals to work properly on inactivity",
+  "dateReleased": "2027-01-02",
+  "releaseNotes": "Motion driver: the timestamp event no longer shows the wrong year around New Year",
   "apps": [
     {
       "id": "627b5bc7-af07-4dd0-916a-1b36f0e8deee",
@@ -34,7 +34,7 @@
       "namespace": "brianwilson-hubitat",
       "location": "https://raw.githubusercontent.com/bdwilson/hubitat/master/Camect/camect_connect-motion-driver.groovy",
       "required": false,
-      "version": "1.3.2.2"
+      "version": "1.3.2.3"
     },
     {
       "id": "e0e5ea35-a2b5-4899-9810-8c164a993ab2",
