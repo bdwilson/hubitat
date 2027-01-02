@@ -463,7 +463,11 @@ class ScryptedConnectBridge extends ScryptedDeviceBase {
                 if (!cam) return send(404, { error: 'unknown snapshot link' });
                 try {
                     const jpeg = await takeSnapshot(cam);
-                    return response.send(jpeg, { code: 200, headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
+                    // A dashboard that adds its own _t= timestamp reuses the URL when it wants the same picture
+                    // again (e.g. redrawing its tiles), so let the browser keep that one.
+                    const stamped = /[?&]_t=/.test(String(request.url));
+                    const cache = stamped ? 'private, max-age=3600' : 'no-store';
+                    return response.send(jpeg, { code: 200, headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': cache } });
                 } catch (e: any) {
                     console.warn(`snapshot of ${cam.name} failed: ${e?.message || e}`);
                     return send(503, { error: 'snapshot unavailable' });

@@ -9,6 +9,8 @@
  *               off = muted (recording continues)
  *    mute(seconds) mutes for a period; Scrypted restores notifications itself
  *    snapshotUrl / snapshotUrlCloud  links to a current picture, for Image tiles
+ *    imageUrl / refreshRate  same attributes as Hubitat's Virtual Image device, so
+ *               dashboards that show those can show this camera too
  *
  *  Licensed under the Apache License, Version 2.0
  */
@@ -23,6 +25,7 @@ metadata {
         capability "Switch"
         capability "Sensor"
         capability "Refresh"
+        capability "ImageUrl"
 
         command "mute", [[name: "seconds", type: "NUMBER", description: "Mute notifications for this many seconds (blank = until unmuted)"]]
         command "unmute"
@@ -36,12 +39,15 @@ metadata {
         attribute "duration", "number"         // seconds the last detection lasted
         attribute "notifications", "enum", ["enabled", "muted"]
         attribute "mutedUntil", "string"
+        attribute "imageUrl", "string"          // the cloud link if there is one, else the local one; blank if neither
+        attribute "refreshRate", "number"       // seconds between picture refreshes, for dashboards that honor it
         attribute "snapshotUrl", "string"       // current picture, on the local network ("none" if unavailable)
         attribute "snapshotUrlCloud", "string"  // same, from anywhere ("none" unless turned on in the app)
     }
     preferences {
         input "maxActiveSeconds", "number", title: "Safety timeout: force motion inactive after this many seconds if Scrypted never reports the end",
             defaultValue: 900, range: "60..86400"
+        input "imageRefreshSeconds", "number", title: "Picture refresh rate for dashboards (seconds)", defaultValue: 60, range: "1..86400"
         input "txtEnable", "bool", title: "Log mute / unmute descriptions (with what caused them)", defaultValue: true
     }
 }
@@ -51,6 +57,10 @@ def installed() {
     sendEvent(name: "objects", value: "none")
     sendEvent(name: "switch", value: "on")
     sendEvent(name: "notifications", value: "enabled")
+}
+
+def updated() {
+    applyRefreshRate()
 }
 
 // ---------- switch / mute ----------
@@ -143,11 +153,18 @@ void applyMute(Boolean muted, Long until, String reason = null) {
 
 // Links contain a secret, so they aren't logged.
 void applySnapshotUrls(String local, String cloud) {
-    [snapshotUrl: local ?: "none", snapshotUrlCloud: cloud ?: "none"].each { name, value ->
-        if (device.currentValue(name) != value) {
-            sendEvent(name: name, value: value, descriptionText: "${device.displayName} ${name} ${value == 'none' ? 'is unavailable' : 'updated'}")
+    // imageUrl is blank rather than "none" when there's no link: dashboards load whatever it holds.
+    [snapshotUrl: local ?: "none", snapshotUrlCloud: cloud ?: "none", imageUrl: cloud ?: local ?: ""].each { name, value ->
+        if ((device.currentValue(name) ?: "") != value) {
+            sendEvent(name: name, value: value, descriptionText: "${device.displayName} ${name} ${value in ['none', ''] ? 'is unavailable' : 'updated'}")
         }
     }
+    applyRefreshRate()
+}
+
+private void applyRefreshRate() {
+    Integer secs = (settings.imageRefreshSeconds ?: 60) as Integer
+    if ((device.currentValue("refreshRate") as Integer) != secs) sendEvent(name: "refreshRate", value: secs, unit: "s")
 }
 
 private String nowString() {

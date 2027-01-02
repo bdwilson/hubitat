@@ -78,7 +78,8 @@ def mainPage() {
                 required: true, defaultValue: "auto"
         }
         section("<h3>Snapshots</h3>") {
-            paragraph "Each camera device has a <b>snapshotUrl</b> for dashboard Image tiles on your own network."
+            paragraph "Each camera device has a <b>snapshotUrl</b> for dashboard Image tiles on your own network, and an <b>imageUrl</b> " +
+                "for dashboards that show Virtual Image devices. imageUrl uses the cloud link when there is one."
             input "cloudSnapshots", "bool", title: "Also create snapshotUrlCloud links that work away from home (needs the Scrypted Cloud plugin, logged in)",
                 defaultValue: false
             paragraph "<i>Anyone who has a snapshot link can see that camera's picture, and a cloud link works from anywhere. Links can't mute or change anything.</i>"

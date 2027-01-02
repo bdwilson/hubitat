@@ -110,11 +110,13 @@ which also serves as the health check.
 | `notifications`, `mutedUntil` | mute status and when it ends (`until unmuted` for indefinite mutes) |
 | `mute(seconds)` | mute for a period (blank = until `unmute`/`on`) |
 | `unmute()` | restore notifications now |
+| `imageUrl`, `refreshRate` | same attributes as Hubitat's Virtual Image device: the cloud link if there is one, otherwise the local one, and the seconds between refreshes |
 | `snapshotUrl` | link to a current picture, on your own network |
 | `snapshotUrlCloud` | the same from anywhere; `none` unless turned on in the app |
 
 Preference **Safety timeout** (default 900 s) forces `motion` inactive if Scrypted never
 reports the end of a detection (for example if Scrypted restarts mid-detection).
+Preference **Picture refresh rate** (default 60 s) sets `refreshRate`.
 
 **Why was it muted?** Each mute / unmute event's **Description Text** (in the device's
 **Events** tab, and in the log while *Log mute / unmute descriptions* is on) names what
@@ -179,8 +181,14 @@ How it interacts with other muting:
 ### Snapshots
 
 To show a camera on a Hubitat dashboard, add a tile with the **Image** template, paste the
-camera device's `snapshotUrl` as the image URL and set how often it refreshes. No separate
-virtual device is needed.
+camera device's `snapshotUrl` as the image URL and set how often it refreshes.
+
+Dashboards that show **Virtual Image devices**, such as
+[cf-hubitat-dashboard](https://github.com/bdwilson/cf-hubitat-dashboard) and
+[hubitat-native-dashboard](https://github.com/bdwilson/hubitat-native-dashboard), can use the
+camera device directly: make sure Maker API includes it, then pick it for an image tile. They
+read its `imageUrl` and `refreshRate`. A dashboard served over `https` needs the cloud link
+turned on, because browsers block `http` pictures there.
 
 * **`snapshotUrl`** is plain `http` on your own network. Browsers may block it on a dashboard
   opened through Hubitat's `https` cloud link, even at home; use the cloud link there.
