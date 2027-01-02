@@ -54,8 +54,9 @@ Scrypted                                         Hubitat
 
 ### 1. Scrypted: install the bridge script
 
-1. In Scrypted, open **Plugins → Scripts** and click **+** to create a new script. Name it
-   *Scrypted Connect*.
+1. In Scrypted, open **Scripts** and click **+** to create a new script. Name it *Scrypted
+   Connect*. Depending on your Scrypted install, **Scripts** is either its own entry in the
+   side menu or under **Plugins**.
 2. Replace its contents with
    [scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
    and click **Save**. Use **Save**, not **Run**: Scrypted only stores a script on Save,
@@ -66,6 +67,18 @@ Scrypted                                         Hubitat
    Bridge Token: 0123456789abcdef0123456789abcdef
    ```
    The token is generated once and kept across restarts.
+4. Check the address in the Bridge URL. It's the one Scrypted sees for itself, which isn't
+   always one Hubitat can reach. **If Scrypted runs in Docker** without host networking, it's
+   the container's internal address, such as `172.17.0.2`. Replace it with the LAN address of
+   the computer running Docker and keep the rest of the URL:
+   ```
+   Printed:  http://172.17.0.2:11080/endpoint/82/public/
+   Use:      http://192.168.1.68:11080/endpoint/82/public/
+   ```
+   The container's port 11080 also has to be published (e.g. `-p 11080:11080`). If you publish
+   it on a different port, use that port in the URL.
+5. Open the Bridge URL in a browser on another device on your network. It should show
+   `{"scryptedConnect":"0.4.0"}`; if it doesn't load there, Hubitat can't reach it either.
 
 ### 2. Hubitat: install the code
 
@@ -89,7 +102,8 @@ too if you want Motion Disablers.
 ### 3. Hubitat: configure the app
 
 1. **Apps → Add User App → Scrypted Connect.**
-2. Paste the **Bridge URL** and **Bridge Token** from step 1.
+2. Paste the **Bridge URL** (with the address corrected if you run Docker) and **Bridge
+   Token** from step 1.
 3. Pick the detection types that should make a camera's motion sensor active (default:
    person, vehicle, animal, package), the minimum confidence (default 0.6) and how many
    seconds without a detection before it goes inactive (default 30).
@@ -102,9 +116,9 @@ which also serves as the health check.
 
 ## Upgrading
 
-**Version 0.5.0 needs a new bridge script.** HPM updates the Hubitat app and drivers but can't
-update Scrypted. In Scrypted, open your *Scrypted Connect* script under **Plugins → Scripts**,
-replace its contents with the current
+**Coming from 0.3.0 or earlier, you need a new bridge script.** HPM updates the Hubitat app and drivers but can't
+update Scrypted. In Scrypted, open your *Scrypted Connect* script under **Scripts** (in the side
+menu, or under **Plugins**), replace its contents with the current
 [scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
 (0.4.0) and click **Save**. Edit the existing script rather than adding a new one, so the
 Bridge URL and Token stay the same. Then open the Hubitat app and click through to **Done**.
@@ -180,9 +194,10 @@ camera, and deletes it when you unselect the camera.
 
 ### Motion Disabler (child app)
 
-Mutes the selected cameras for N seconds whenever a chosen contact, lock, motion or presence
-event happens, e.g. unlocking the front door mutes the Doorbell for 2 minutes. Repeated
-triggers extend the mute. Don't use a camera's own Scrypted Connect motion sensor as a
+Mutes the selected cameras for N seconds whenever a chosen contact, lock, motion, presence or
+switch event happens, e.g. unlocking the front door mutes the Doorbell for 2 minutes. Repeated
+triggers extend the mute. Turning a switch off is a trigger only if you select **On turned
+off**. Don't use a camera's own Scrypted Connect device, as a motion sensor or a switch, as a
 trigger for that same camera.
 
 ### Home / Away
@@ -268,7 +283,9 @@ older cached picture, and sleeping battery cameras aren't woken, so theirs can b
 ## Troubleshooting
 
 * **App says it can't reach the bridge:** open the Bridge URL in a browser from the same
-  network — it should return `{"scryptedConnect":"0.4.0"}`. If the script was re-created,
+  network — it should return `{"scryptedConnect":"0.4.0"}`. If Scrypted runs in Docker, the
+  address the console printed may be the container's internal one; use the Docker computer's
+  LAN address instead (see step 1 of the installation). If the script was re-created,
   its URL (the number after `/endpoint/`) changes; copy the new one from the console.
 * **`snapshotUrl` is `none`:** the bridge script is older than 0.4.0 (HPM doesn't update it:
   paste the current one into Scrypted and **Save**), or the camera can't take pictures in
