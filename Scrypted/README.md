@@ -13,6 +13,9 @@ Connects [Scrypted NVR](https://scrypted.app) to Hubitat:
    alerts itself; Scrypted's native app notifications stay in charge.
 3. **Home / Away.** Mute chosen cameras automatically while Hubitat is in a Home mode, but
    turn them back on during sleep schedules (e.g. 11pm–6am daily).
+4. **Camera snapshots for dashboards.** Each camera device has a link to a current picture,
+   for use in an Image tile, with an optional second link that works away from home. An
+   optional second device per camera shows the last thing it detected.
 
 Works with Scrypted on any platform (Docker, macOS, the Home Assistant add-on, ...), as long
 as Hubitat can reach Scrypted's HTTP port (11080 by default) on your LAN.
@@ -51,8 +54,9 @@ Scrypted                                         Hubitat
 
 ### 1. Scrypted: install the bridge script
 
-1. In Scrypted, open **Plugins → Scripts** and click **+** to create a new script. Name it
-   *Scrypted Connect*.
+1. In Scrypted, open **Scripts** and click **+** to create a new script. Name it *Scrypted
+   Connect*. Depending on your Scrypted install, **Scripts** is either its own entry in the
+   side menu or under **Plugins**.
 2. Replace its contents with
    [scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
    and click **Save**. Use **Save**, not **Run**: Scrypted only stores a script on Save,
@@ -63,11 +67,23 @@ Scrypted                                         Hubitat
    Bridge Token: 0123456789abcdef0123456789abcdef
    ```
    The token is generated once and kept across restarts.
+4. Check the address in the Bridge URL. It's the one Scrypted sees for itself, which isn't
+   always one Hubitat can reach. **If Scrypted runs in Docker** without host networking, it's
+   the container's internal address, such as `172.17.0.2`. Replace it with the LAN address of
+   the computer running Docker and keep the rest of the URL:
+   ```
+   Printed:  http://172.17.0.2:11080/endpoint/82/public/
+   Use:      http://192.168.1.68:11080/endpoint/82/public/
+   ```
+   The container's port 11080 also has to be published (e.g. `-p 11080:11080`). If you publish
+   it on a different port, use that port in the URL.
+5. Open the Bridge URL in a browser on another device on your network. It should show
+   `{"scryptedConnect":"0.4.0"}`; if it doesn't load there, Hubitat can't reach it either.
 
 ### 2. Hubitat: install the code
 
 **Option A: Hubitat Package Manager (recommended).** In HPM choose **Install → Search by
-Keywords**, search for *Scrypted Connect* and install it. HPM installs the app and both
+Keywords**, search for *Scrypted Connect* and install it. HPM installs the app and its
 drivers and enables OAuth for the app. Tick *Scrypted Connect Child - Motion Disabler*
 too if you want Motion Disablers.
 
@@ -76,6 +92,7 @@ too if you want Motion Disablers.
 * **Drivers Code → New Driver**, paste and save each of:
   * [Scrypted Connect Hub](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-hub-driver.groovy)
   * [Scrypted Connect Camera](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-camera-driver.groovy)
+  * [Scrypted Connect Last Detection](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-last-detection-driver.groovy)
 * **Apps Code → New App**, paste and save each of:
   * [Scrypted Connect](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-app.groovy)
     — then click **OAuth → Enable OAuth in App → Update**. This is required: Scrypted
@@ -85,15 +102,29 @@ too if you want Motion Disablers.
 ### 3. Hubitat: configure the app
 
 1. **Apps → Add User App → Scrypted Connect.**
-2. Paste the **Bridge URL** and **Bridge Token** from step 1.
+2. Paste the **Bridge URL** (with the address corrected if you run Docker) and **Bridge
+   Token** from step 1.
 3. Pick the detection types that should make a camera's motion sensor active (default:
    person, vehicle, animal, package), the minimum confidence (default 0.6) and how many
    seconds without a detection before it goes inactive (default 30).
-4. Click **Next**, select the cameras to create Hubitat devices for, click **Done**.
+4. Click **Next**, select the cameras to create Hubitat devices for and, if you like, the
+   cameras that should get a **Last Detection** image device, then click **Done**.
 5. Optionally open the app again and add **Motion Disablers** or set up **Home / Away**.
 
 The app re-sends its settings (including its callback URL) to the bridge every 5 minutes,
 which also serves as the health check.
+
+## Upgrading
+
+**Coming from 0.3.0 or earlier, you need a new bridge script.** HPM updates the Hubitat app and drivers but can't
+update Scrypted. In Scrypted, open your *Scrypted Connect* script under **Scripts** (in the side
+menu, or under **Plugins**), replace its contents with the current
+[scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
+(0.4.0) and click **Save**. Edit the existing script rather than adding a new one, so the
+Bridge URL and Token stay the same. Then open the Hubitat app and click through to **Done**.
+
+Until the script is updated, detections and muting keep working but none of the picture
+features do. To check which version is running, open the Bridge URL in a browser.
 
 ## Devices
 
@@ -108,9 +139,13 @@ which also serves as the health check.
 | `notifications`, `mutedUntil` | mute status and when it ends (`until unmuted` for indefinite mutes) |
 | `mute(seconds)` | mute for a period (blank = until `unmute`/`on`) |
 | `unmute()` | restore notifications now |
+| `imageUrl`, `refreshRate` | same attributes as Hubitat's Virtual Image device: the cloud link if there is one, otherwise the local one, and the seconds between refreshes |
+| `snapshotUrl` | link to a current picture, on your own network |
+| `snapshotUrlCloud` | the same from anywhere; `none` unless turned on in the app |
 
 Preference **Safety timeout** (default 900 s) forces `motion` inactive if Scrypted never
 reports the end of a detection (for example if Scrypted restarts mid-detection).
+Preference **Picture refresh rate** (default 60 s) sets `refreshRate`.
 
 **Why was it muted?** Each mute / unmute event's **Description Text** (in the device's
 **Events** tab, and in the log while *Log mute / unmute descriptions* is on) names what
@@ -129,6 +164,23 @@ or sleep time, or the camera / hub device's own switch or command (a Rule Machin
 turning the device off shows up as *switch off*). *Timed mute ended* and *unmuted in
 Scrypted* mean Scrypted restored it on its own.
 
+### Scrypted Connect Last Detection (optional)
+
+A picture of the last thing a camera detected. Pick the cameras under **Last Detection
+pictures** on the app's camera page; each gets its own device, such as *Doorbell Last
+Detection*, so a dashboard can show it, the live picture on the camera device, or both.
+
+| | |
+|---|---|
+| `imageUrl`, `refreshRate` | as on the camera device; blank until something is detected, and refreshed every 10 s by default |
+| `snapshotUrl`, `snapshotUrlCloud` | the local and cloud links to this picture |
+| `objects`, `labels`, `score`, `detectedAt` | what is in the picture and when |
+| `pictureSource` | `detection` = the frame Scrypted detected it in; `snapshot` = a snapshot taken at that moment, because Scrypted didn't offer the frame |
+
+It uses the detection types and confidence chosen in the app. During one detection the picture
+is replaced if a clearly more confident frame comes along. Scrypted keeps one picture per
+camera, and deletes it when you unselect the camera.
+
 ### Scrypted Connect Hub
 
 | | |
@@ -142,9 +194,10 @@ Scrypted* mean Scrypted restored it on its own.
 
 ### Motion Disabler (child app)
 
-Mutes the selected cameras for N seconds whenever a chosen contact, lock, motion or presence
-event happens, e.g. unlocking the front door mutes the Doorbell for 2 minutes. Repeated
-triggers extend the mute. Don't use a camera's own Scrypted Connect motion sensor as a
+Mutes the selected cameras for N seconds whenever a chosen contact, lock, motion, presence or
+switch event happens, e.g. unlocking the front door mutes the Doorbell for 2 minutes. Repeated
+triggers extend the mute. Turning a switch off is a trigger only if you select **On turned
+off**. Don't use a camera's own Scrypted Connect device, as a motion sensor or a switch, as a
 trigger for that same camera.
 
 ### Home / Away
@@ -172,6 +225,34 @@ How it interacts with other muting:
 * A Motion Disabler on a camera Home / Away has muted can't shorten the mute. When Home ends,
   the camera is restored even if a Motion Disabler's time hadn't run out yet.
 
+### Snapshots
+
+To show a camera on a Hubitat dashboard, add a tile with the **Image** template, paste the
+camera device's `snapshotUrl` as the image URL and set how often it refreshes.
+
+Dashboards that show **Virtual Image devices**, such as
+[cf-hubitat-dashboard](https://github.com/bdwilson/cf-hubitat-dashboard) and
+[hubitat-native-dashboard](https://github.com/bdwilson/hubitat-native-dashboard), can use the
+camera device directly: make sure Maker API includes it, then pick it for an image tile. They
+read its `imageUrl` and `refreshRate`. A dashboard served over `https` needs the cloud link
+turned on, because browsers block `http` pictures there.
+
+* **`snapshotUrl`** is plain `http` on your own network. Browsers may block it on a dashboard
+  opened through Hubitat's `https` cloud link, even at home; use the cloud link there.
+* **`snapshotUrlCloud`** goes through the
+  [Scrypted Cloud plugin](https://github.com/koush/scrypted/tree/main/plugins/cloud). Install it in
+  Scrypted and log in, then turn on **Also create snapshotUrlCloud links** in the app and click
+  through to **Done**. The links appear on the camera devices shortly afterwards.
+
+**Anyone who has a link can see that camera's picture**, because Image tiles can't log in. Each
+link works for one camera and can't mute or change anything. Turning the cloud setting off
+stops the cloud links; turning it on again brings the same ones back. **Reset all snapshot
+links** in the app permanently stops every old link, local and cloud, and makes new ones to
+paste into your tiles.
+
+Requests within 3 seconds of each other share one picture. Scrypted may answer with a slightly
+older cached picture, and sleeping battery cameras aren't woken, so theirs can be much older.
+
 ### Rule Machine examples
 
 * *Turn notifications off while we're in the backyard, back on later:* turn the camera
@@ -196,13 +277,24 @@ How it interacts with other muting:
 * If a camera is deleted and re-added in Scrypted it may get a new identity; select it
   again in the app (the old Hubitat device is removed when you unselect it).
 * The bridge's HTTP endpoint is reachable by anything on your LAN that can reach Scrypted;
-  every request except a bare version check requires the bridge token.
+  every request except a bare version check and snapshot links (which contain their own
+  secret) requires the bridge token.
 
 ## Troubleshooting
 
 * **App says it can't reach the bridge:** open the Bridge URL in a browser from the same
-  network — it should return `{"scryptedConnect":"0.2.0"}`. If the script was re-created,
+  network — it should return `{"scryptedConnect":"0.4.0"}`. If Scrypted runs in Docker, the
+  address the console printed may be the container's internal one; use the Docker computer's
+  LAN address instead (see step 1 of the installation). If the script was re-created,
   its URL (the number after `/endpoint/`) changes; copy the new one from the console.
+* **`snapshotUrl` is `none`:** the bridge script is older than 0.4.0 (HPM doesn't update it:
+  paste the current one into Scrypted and **Save**), or the camera can't take pictures in
+  Scrypted; enabling Scrypted's Snapshot plugin on it adds that.
+* **`snapshotUrlCloud` is `none`:** check that the Scrypted Cloud plugin is installed and logged
+  in. The app's camera page shows the error Scrypted gave.
+* **A Last Detection picture doesn't show the person or car:** if `pictureSource` is `snapshot`,
+  the picture was taken just after the detection and the subject may have left. The bridge
+  script's console in Scrypted says why the detection frame wasn't used.
 * **`createAccessToken` / OAuth error in the Hubitat log:** enable OAuth for the
   Scrypted Connect app in **Apps Code**, then open the app and click **Done**.
 * **Motion never goes active:** confirm Scrypted NVR object detection is enabled on the

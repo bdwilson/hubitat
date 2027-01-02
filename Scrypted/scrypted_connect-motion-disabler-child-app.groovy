@@ -1,9 +1,9 @@
 /**
  *  Scrypted Connect Child - Motion Disabler
- *  Version: 0.2.0
+ *  Version: 0.3.0
  *
  *  Mutes Scrypted app notifications for the selected cameras for N seconds
- *  whenever one of the chosen contact / lock / motion / presence events happens
+ *  whenever one of the chosen contact / lock / motion / presence / switch events happens
  *  (e.g. unlocking the front door mutes the Doorbell and Front Porch for 2 minutes).
  *  Recording continues. Repeated triggers extend the mute; Scrypted itself
  *  re-enables notifications when the time is up, even if Hubitat is offline.
@@ -38,7 +38,7 @@ def pageConfig() {
         }
         section("Instructions") {
             paragraph "When any selected event happens, Scrypted notifications for the selected cameras are muted for the chosen time. " +
-                "Avoid using the same cameras' Scrypted Connect motion sensors as triggers here, or a detection would mute itself."
+                "Avoid using the same cameras' Scrypted Connect devices as triggers here (motion or switch), or a detection or mute would trigger itself."
         }
         section("Cameras to mute") {
             input "cameras", "enum", title: "Cameras", options: cameraOptions, multiple: true, required: true
@@ -62,6 +62,11 @@ def pageConfig() {
             input "presence", "capability.presenceSensor", title: "Presence sensors", required: false, multiple: true
             input "onPresent", "bool", title: "On arrival (present)", defaultValue: true
             input "onNotPresent", "bool", title: "On departure (not present)", defaultValue: true
+        }
+        section("Switches") {
+            input "switches", "capability.switch", title: "Switches", required: false, multiple: true
+            input "switchOn", "bool", title: "On turned on", defaultValue: true
+            input "switchOff", "bool", title: "On turned off", defaultValue: false
         }
         section("Duration") {
             input "seconds", "number", title: "Mute notifications for this many seconds", required: true, defaultValue: 120, range: "10..86400"
@@ -97,6 +102,10 @@ def initialize() {
     if (presence) {
         if (settings.onPresent) subscribe(presence, "presence.present", triggerHandler)
         if (settings.onNotPresent) subscribe(presence, "presence.not present", triggerHandler)
+    }
+    if (switches) {
+        if (settings.switchOn) subscribe(switches, "switch.on", triggerHandler)
+        if (settings.switchOff) subscribe(switches, "switch.off", triggerHandler)
     }
     parent.ifDebug("Motion Disabler '${app.label}' watching for ${settings.seconds}s mutes of ${settings.cameras}")
 }

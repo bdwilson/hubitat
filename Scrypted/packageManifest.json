@@ -1,12 +1,12 @@
 {
   "packageName": "Scrypted Connect",
   "author": "Brian Wilson",
-  "version": "0.3.0",
+  "version": "0.5.1",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/bdwilson/hubitat/tree/master/Scrypted",
   "communityLink": "https://community.hubitat.com/t/release-scrypted-connect-scrypted-nvr-detections-and-notification-muting/167560",
-  "dateReleased": "2026-11-09",
-  "releaseNotes": "First release. Virtual motion sensors for Scrypted NVR verified detections (person, vehicle, animal, package), timed or indefinite muting of Scrypted's own notifications per camera or for all cameras while recording continues, Motion Disabler child apps, and Home / Away muting by Hubitat mode with per-day sleep-time exceptions. Muting also covers the Advanced Notifier plugin's per-camera switch (Auto / NVR only / Advanced Notifier only / Both). Camera mute/unmute events say what caused them (which Motion Disabler and trigger, Home / Away, a switch or command). Requires the Scrypted-side bridge script (see documentation).",
+  "dateReleased": "2027-01-02",
+  "releaseNotes": "0.5.1: Motion Disablers can now be triggered by switches, and the documentation covers the Bridge URL when Scrypted runs in Docker. No bridge script change since 0.5.0. IF YOU ARE UPDATING FROM 0.3.0 OR EARLIER: BREAKING CHANGE: you must also update the bridge script in Scrypted. HPM can't do this for you. Open your Scrypted Connect script under Scripts in Scrypted (its own menu entry, or under Plugins), replace its contents with the new scrypted_connect-bridge.ts (version 0.4.0, linked in the documentation) and click Save. Your Bridge URL and Token don't change. Until you do, none of the new picture features work; detections and muting carry on as before. NEW: each camera device has a live picture (snapshotUrl) for Image tiles and also works as a Virtual Image device (imageUrl, refreshRate). Optional Last Detection devices show the last thing each camera detected. Optional cloud links work away from home through the Scrypted Cloud plugin. Anyone with a link can see that picture but can't change anything, and all links can be reset from the app.",
   "apps": [
     {
       "id": "caba5836-f91a-459e-8d77-2c2234bbb7fb",
@@ -16,7 +16,7 @@
       "required": true,
       "oauth": true,
       "primary": true,
-      "version": "0.3.0"
+      "version": "0.5.1"
     },
     {
       "id": "f8dc97c1-fa80-4dd7-bd4e-64952e1c1e80",
@@ -26,7 +26,7 @@
       "required": false,
       "oauth": false,
       "primary": false,
-      "version": "0.2.0"
+      "version": "0.3.0"
     }
   ],
   "drivers": [
@@ -44,7 +44,15 @@
       "namespace": "brianwilson-hubitat",
       "location": "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-camera-driver.groovy",
       "required": true,
-      "version": "0.2.0"
+      "version": "0.3.0"
+    },
+    {
+      "id": "f303efd9-3de6-4bf7-9a67-40ef1331a9c2",
+      "name": "Scrypted Connect Last Detection",
+      "namespace": "brianwilson-hubitat",
+      "location": "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-last-detection-driver.groovy",
+      "required": true,
+      "version": "0.1.0"
     }
   ]
 }
