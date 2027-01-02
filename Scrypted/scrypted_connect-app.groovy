@@ -1,12 +1,14 @@
 /**
  *  Scrypted Connect
- *  Version: 0.3.0
+ *  Version: 0.4.0
  *
  *  Brings Scrypted NVR's verified detections (person / vehicle / animal / package)
  *  into Hubitat as virtual motion sensors, and lets Hubitat mute Scrypted's own
  *  app notifications per camera (or for all cameras) without stopping recording.
  *  Home / Away: mutes chosen cameras while Hubitat is in a Home mode, except
  *  during sleep schedules.
+ *  Snapshots: gives each camera device a local (and optionally a cloud) picture link
+ *  for dashboard Image tiles.
  *
  *  Requires the companion Scrypted script (scrypted_connect-bridge.ts) running in
  *  Scrypted -> Plugins -> Scripts. OAuth must be enabled for this app in Apps Code.
@@ -24,7 +26,7 @@ definition(
     iconUrl: "",
     iconX2Url: "",
     iconX3Url: "",
-    importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-app.groovy",
+    importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-app.groovy",
     singleInstance: true
 )
 
@@ -60,7 +62,7 @@ mappings {
 def mainPage() {
     dynamicPage(name: "mainPage", title: "", install: false, uninstall: true, nextPage: "camerasPage") {
         section("<h2>Scrypted Connect</h2>") {
-            paragraph "<i>See the <a href='https://github.com/bdwilson/hubitat/tree/master/Scrypted' target='_blank'>installation instructions</a>. " +
+            paragraph "<i>See the <a href='https://github.com/bdwilson/hubitat/tree/claude/inspiring-mayer-j6mlti/Scrypted' target='_blank'>installation instructions</a>. " +
                 "Install the <b>Scrypted Connect bridge</b> script in Scrypted first; its console prints the Bridge URL and Bridge Token.</i>"
             input "bridgeUrl", "text", title: "Bridge URL", description: "e.g. http://192.168.1.68:11080/endpoint/82/public/", required: true
             input "bridgeToken", "password", title: "Bridge Token", required: true
@@ -74,6 +76,16 @@ def mainPage() {
         section("<h3>Notification muting</h3>") {
             input "muteTarget", "enum", title: "When a camera is muted, silence", options: MUTE_TARGET_OPTIONS,
                 required: true, defaultValue: "auto"
+        }
+        section("<h3>Snapshots</h3>") {
+            paragraph "Each camera device has a <b>snapshotUrl</b> for dashboard Image tiles on your own network."
+            input "cloudSnapshots", "bool", title: "Also create snapshotUrlCloud links that work away from home (needs the Scrypted Cloud plugin, logged in)",
+                defaultValue: false
+            paragraph "<i>Anyone who has a snapshot link can see that camera's picture, and a cloud link works from anywhere. Links can't mute or change anything.</i>"
+            if (state.installed) {
+                input "resetSnapshots", "button", title: "Reset all snapshot links"
+                paragraph "<i>Resetting stops every existing link, local and cloud. You'll need to paste the new ones into your dashboard tiles.</i>"
+            }
         }
         section("<h3>Motion Disablers</h3>") {
             if (state.installed) {
@@ -115,6 +127,11 @@ def camerasPage() {
         section("Cameras") {
             paragraph "Bridge ${status.version}: ${status.cameras?.size() ?: 0} cameras, ${status.notifiers?.size() ?: 0} Scrypted NVR notifiers " +
                 "(${status.notifiers?.collect { it.name }?.join(', ')})."
+            if (status.cloudSnapshots == null) {
+                paragraph "<b>This bridge script is too old for snapshot links.</b> Paste the current scrypted_connect-bridge.ts into the Scrypted script and Save."
+            } else if (settings.cloudSnapshots && status.cloudSnapshots.error) {
+                paragraph "<b>Cloud snapshot links aren't available:</b> ${status.cloudSnapshots.error}<br>Check that the Scrypted Cloud plugin is installed and logged in."
+            }
             input "cameras", "enum", title: "Create a Hubitat device for these cameras", options: options, multiple: true, required: false
             paragraph "Unselecting a camera deletes its Hubitat device."
         }
@@ -157,7 +174,10 @@ def homeModePage() {
 
 def appButtonHandler(String btn) {
     List ids = ((state.sleepIds ?: []) as List).collect { it as Integer }
-    if (btn == "addSleep") {
+    if (btn == "resetSnapshots") {
+        log.info "Scrypted Connect: resetting all snapshot links"
+        bridgePost("resetSnapshots", [:])
+    } else if (btn == "addSleep") {
         Integer next = ((state.nextSleepId ?: 0) as Integer) + 1
         state.nextSleepId = next
         state.sleepIds = ids + [next]
@@ -262,7 +282,8 @@ private Map configBody() {
         classes   : settings.classes ?: ["person", "vehicle", "animal", "package"],
         minScore  : settings.minScore != null ? settings.minScore : 0.6,
         gapSeconds: settings.gapSeconds ?: 30,
-        muteTarget: settings.muteTarget ?: "auto"
+        muteTarget: settings.muteTarget ?: "auto",
+        cloudSnapshots: settings.cloudSnapshots ? true : false
     ]
 }
 
@@ -451,6 +472,8 @@ private void applyStatus(Map status) {
         def child = cameraChild(cam.key)
         if (child) {
             child.applyMute(cam.muted as Boolean, cam.until as Long, reasonFor(cam.key as String, cam.muted as Boolean))
+            // The local link is built on the Bridge URL from the settings, which is known to be reachable.
+            child.applySnapshotUrls(cam.snapshotPath ? bridgeBase() + cam.snapshotPath : null, cam.snapshotCloudUrl as String)
             if (!cam.active && child.currentValue("motion") == "active") child.inactive()
         }
     }

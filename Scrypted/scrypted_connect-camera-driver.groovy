@@ -1,6 +1,6 @@
 /**
  *  Scrypted Connect Camera
- *  Version: 0.2.0
+ *  Version: 0.3.0
  *
  *  One per Scrypted camera, created by the Scrypted Connect app.
  *    motion     active while Scrypted NVR verifies a selected detection type
@@ -8,6 +8,7 @@
  *    switch     on = Scrypted app notifications enabled for this camera,
  *               off = muted (recording continues)
  *    mute(seconds) mutes for a period; Scrypted restores notifications itself
+ *    snapshotUrl / snapshotUrlCloud  links to a current picture, for Image tiles
  *
  *  Licensed under the Apache License, Version 2.0
  */
@@ -16,7 +17,7 @@ metadata {
         name: "Scrypted Connect Camera",
         namespace: "brianwilson-hubitat",
         author: "Brian Wilson",
-        importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-camera-driver.groovy"
+        importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-camera-driver.groovy"
     ) {
         capability "Motion Sensor"
         capability "Switch"
@@ -35,6 +36,8 @@ metadata {
         attribute "duration", "number"         // seconds the last detection lasted
         attribute "notifications", "enum", ["enabled", "muted"]
         attribute "mutedUntil", "string"
+        attribute "snapshotUrl", "string"       // current picture, on the local network ("none" if unavailable)
+        attribute "snapshotUrlCloud", "string"  // same, from anywhere ("none" unless turned on in the app)
     }
     preferences {
         input "maxActiveSeconds", "number", title: "Safety timeout: force motion inactive after this many seconds if Scrypted never reports the end",
@@ -136,6 +139,15 @@ void applyMute(Boolean muted, Long until, String reason = null) {
     if (switchChanged) sendEvent(name: "switch", value: sw, descriptionText: desc)
     sendEvent(name: "notifications", value: muted ? "muted" : "enabled", descriptionText: desc)
     sendEvent(name: "mutedUntil", value: untilText, descriptionText: desc)
+}
+
+// Links contain a secret, so they aren't logged.
+void applySnapshotUrls(String local, String cloud) {
+    [snapshotUrl: local ?: "none", snapshotUrlCloud: cloud ?: "none"].each { name, value ->
+        if (device.currentValue(name) != value) {
+            sendEvent(name: name, value: value, descriptionText: "${device.displayName} ${name} ${value == 'none' ? 'is unavailable' : 'updated'}")
+        }
+    }
 }
 
 private String nowString() {

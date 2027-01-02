@@ -1,5 +1,5 @@
 // Scrypted Connect — Hubitat bridge (Scrypted Script)
-// Version: 0.2.0
+// Version: 0.3.0
 //
 // Install: Scrypted -> Plugins -> Scripts -> "+" -> paste this file -> SAVE
 // (Save, not Run: Scrypted only stores a script on Save). The console prints
@@ -20,23 +20,32 @@
 //     auto (default: NVR + Advanced Notifier where present), nvr, advanced, both.
 //     Unmuting restores exactly what was there before. Mutes can be timed or
 //     indefinite and survive a Scrypted restart.
+//   * Camera snapshots. Every camera gets a local snapshot link and, if turned on
+//     in the Hubitat app, a cloud link through the Scrypted Cloud plugin. Image
+//     tiles can't send the bearer token, so each link contains its own secret that
+//     is only good for that camera's picture. `resetSnapshots` replaces them all.
 //
 // HTTP API (all under the Bridge URL; every call needs
-// "Authorization: Bearer <token>" except GET on the bare URL):
+// "Authorization: Bearer <token>" except GET on the bare URL
+// and snapshot links, which carry their own secret):
 //   GET  status                 -> bridge + camera state
-//   POST config  {callback, classes, minScore, gapSeconds, muteTarget}
+//   POST config  {callback, classes, minScore, gapSeconds, muteTarget, cloudSnapshots}
 //   POST mute    {cameras: [key|name, ...] | "all", seconds?}   (no seconds = until unmuted)
 //   POST unmute  {cameras: [key|name, ...] | "all"}
+//   POST resetSnapshots         -> every old snapshot link stops working
+//   GET  snapshot/<secret>.jpg  -> JPEG
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const IGNORED_CLASSES = new Set(['motion', 'clip']);
 // Camera-native (e.g. Reolink) class names folded into Scrypted NVR's names.
 const CLASS_ALIASES: Record<string, string> = { people: 'person', dog_cat: 'animal', car: 'vehicle' };
 const MUTE_TARGETS = ['auto', 'nvr', 'advanced', 'both'];
-const DEFAULT_CONFIG = { callback: '', classes: ['person', 'vehicle', 'animal', 'package'], minScore: 0.6, gapSeconds: 30, muteTarget: 'auto' };
+const DEFAULT_CONFIG = { callback: '', classes: ['person', 'vehicle', 'animal', 'package'], minScore: 0.6, gapSeconds: 30, muteTarget: 'auto', cloudSnapshots: false };
 // Advanced Notifier (@apocaliss92/scrypted-advanced-notifier) camera mixin setting.
 const AN_ENABLED_KEY = 'homeassistantMetadata:notificationsEnabled';
 const CAMERA_RESCAN_MS = 60_000;
+const SNAPSHOT_REUSE_MS = 3_000;    // share one picture between requests this close together
+const SNAPSHOT_TIMEOUT_MS = 15_000;
 const MAX_TIMER_MS = 2_000_000_000; // setTimeout limit is ~24.8 days
 
 const g: any = globalThis as any;
@@ -63,7 +72,7 @@ type Config = typeof DEFAULT_CONFIG;
 const getConfig = (): Config => ({ ...DEFAULT_CONFIG, ...store.get<Partial<Config>>('config', {}) });
 
 // ---------- cameras ----------
-interface Cam { id: string; key: string; name: string; dev: any; hasDetector: boolean; }
+interface Cam { id: string; key: string; name: string; dev: any; hasDetector: boolean; hasPicture: boolean; }
 let cameras = new Map<string, Cam>();   // key -> Cam
 
 // Scrypted device ids can change when a camera is re-added, so cameras are keyed
@@ -78,7 +87,11 @@ function scanCameras(): Map<string, Cam> {
         const d: any = systemManager.getDeviceById(id);
         if (!d?.interfaces?.includes(ScryptedInterface.VideoCamera)) continue;
         const key = cameraKey(d);
-        found.set(key, { id, key, name: d.name, dev: d, hasDetector: d.interfaces.includes(ScryptedInterface.ObjectDetector) });
+        found.set(key, {
+            id, key, name: d.name, dev: d,
+            hasDetector: d.interfaces.includes(ScryptedInterface.ObjectDetector),
+            hasPicture: d.interfaces.includes(ScryptedInterface.Camera),
+        });
     }
     return found;
 }
@@ -311,6 +324,88 @@ function scheduleUnmute(key: string) {
     }, Math.min(delay, MAX_TIMER_MS)));
 }
 
+// ---------- snapshots ----------
+// Link secrets are derived from one stored secret, so they survive restarts and can all be
+// replaced at once. Local and cloud links differ, so turning cloud links off really stops them.
+type LinkKind = 'local' | 'cloud';
+
+function newSnapshotSecret(): string {
+    const s = require('crypto').randomBytes(32).toString('hex');
+    store.set('snapshotSecret', s);
+    return s;
+}
+let snapshotSecret: string = store.get('snapshotSecret', '') || newSnapshotSecret();
+
+function snapshotPath(key: string, kind: LinkKind): string {
+    const mac = require('crypto').createHmac('sha256', snapshotSecret).update(`${kind}:${key}`).digest('hex');
+    return `snapshot/${mac.slice(0, 32)}.jpg`;
+}
+
+function cameraForSnapshot(route: string): Cam | undefined {
+    const kinds: LinkKind[] = getConfig().cloudSnapshots ? ['local', 'cloud'] : ['local'];
+    return [...cameras.values()].find(c => c.hasPicture && kinds.some(k => secretEquals(route, snapshotPath(c.key, k))));
+}
+
+const snapshots = new Map<string, { picture: Promise<Buffer>; doneMs?: number }>();   // camera key -> latest request
+function takeSnapshot(cam: Cam): Promise<Buffer> {
+    const last = snapshots.get(cam.key);
+    if (last && (last.doneMs === undefined || Date.now() - last.doneMs < SNAPSHOT_REUSE_MS)) return last.picture;
+    let timer: any;
+    const entry: { picture: Promise<Buffer>; doneMs?: number } = {
+        picture: Promise.race([
+            // 'periodic' lets Scrypted answer from its cache and leaves sleeping battery cameras asleep.
+            (async () => mediaManager.convertMediaObjectToBuffer(await cam.dev.takePicture({ reason: 'periodic' }), 'image/jpeg'))(),
+            new Promise<Buffer>((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), SNAPSHOT_TIMEOUT_MS); }),
+        ]),
+    };
+    const done = () => { clearTimeout(timer); entry.doneMs = Date.now(); };
+    entry.picture.then(done, done);
+    snapshots.set(cam.key, entry);
+    return entry.picture;
+}
+
+// Cloud links come from the Scrypted Cloud plugin, one per camera and limited to that snapshot's path.
+// They're stored so a link already pasted into a dashboard tile doesn't change when Scrypted restarts.
+let cloudError: string | null = null;
+let cloudRefreshing = false;
+
+function cloudUrlFor(cam: Cam): string | null {
+    if (!cam.hasPicture || !getConfig().cloudSnapshots) return null;
+    const url = store.get<Record<string, string>>('cloudUrls', {})[cam.key];
+    return url && new URL(url).pathname.endsWith('/' + snapshotPath(cam.key, 'cloud')) ? url : null;
+}
+
+const linksSummary = () => JSON.stringify([cloudError, ...[...cameras.values()].map(cloudUrlFor)]);
+
+async function refreshCloudUrls() {
+    if (cloudRefreshing || !getConfig().cloudSnapshots) return;
+    cloudRefreshing = true;
+    const before = linksSummary();
+    try {
+        const base = await endpointManager.getLocalEndpoint(device.nativeId, { public: true, insecure: true });
+        for (const cam of [...cameras.values()].filter(c => c.hasPicture)) {
+            const local = Buffer.from(base + snapshotPath(cam.key, 'cloud'));
+            const mo = await mediaManager.createMediaObject(local, ScryptedMimeTypes.LocalUrl);
+            const url = await mediaManager.convertMediaObjectToUrl(mo, ScryptedMimeTypes.LocalUrl);
+            const place = (u: string) => { const p = new URL(u); return p.origin + p.pathname; };
+            const urls = store.get<Record<string, string>>('cloudUrls', {});
+            if (!urls[cam.key] || place(urls[cam.key]) !== place(url)) store.set('cloudUrls', { ...urls, [cam.key]: url });
+        }
+        cloudError = null;
+    } catch (e: any) {
+        const msg = String(e?.message || e);
+        if (msg !== cloudError) console.warn(`Cloud snapshot links unavailable (is the Scrypted Cloud plugin installed and logged in?): ${msg}`);
+        cloudError = msg;
+    } finally { cloudRefreshing = false; }
+    if (linksSummary() !== before) postToHubitat({ type: 'hello', status: status() });
+}
+
+async function resetSnapshotLinks() {
+    snapshotSecret = newSnapshotSecret();
+    store.set('cloudUrls', undefined);
+    console.log('Snapshot links reset; all earlier links have stopped working');
+}
+
 // ---------- status ----------
 function status() {
     const mutes = getMutes();
@@ -318,23 +413,29 @@ function status() {
     return {
         version: VERSION,
         callbackConfigured: !!cfg.callback,
-        config: { classes: cfg.classes, minScore: cfg.minScore, gapSeconds: cfg.gapSeconds, muteTarget: cfg.muteTarget },
+        config: { classes: cfg.classes, minScore: cfg.minScore, gapSeconds: cfg.gapSeconds, muteTarget: cfg.muteTarget, cloudSnapshots: cfg.cloudSnapshots },
+        cloudSnapshots: { enabled: cfg.cloudSnapshots, error: cfg.cloudSnapshots ? cloudError : null },
         notifiers: nvrNotifiers().map(n => ({ id: n.id, name: n.name })),
         cameras: [...cameras.values()].map(c => ({
             key: c.key, name: c.name, id: c.id, hasDetector: c.hasDetector,
             active: sessions.has(c.key), classes: sessions.has(c.key) ? [...sessions.get(c.key)!.classes] : [],
             muted: !!mutes[c.key], until: mutes[c.key]?.until ?? null,
+            snapshotPath: c.hasPicture ? snapshotPath(c.key, 'local') : null, snapshotCloudUrl: cloudUrlFor(c),
         })),
     };
 }
 
 // ---------- HTTP ----------
+function secretEquals(x: string, y: string): boolean {
+    const a = Buffer.from(x), b = Buffer.from(y);
+    return a.length === b.length && require('crypto').timingSafeEqual(a, b);
+}
+
 function tokenOk(request: any): boolean {
     const h = request.headers || {};
     const auth = String(h.authorization || h.Authorization || '');
     const supplied = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-    const a = Buffer.from(supplied), b = Buffer.from(token);
-    return a.length === b.length && require('crypto').timingSafeEqual(a, b);
+    return secretEquals(supplied, token);
 }
 
 function parseBody(request: any): any {
@@ -357,6 +458,17 @@ class ScryptedConnectBridge extends ScryptedDeviceBase {
             const path = String(request.url || '').split('?')[0];
             const route = (path.split('/public/')[1] || '').replace(/\/+$/, '');
             if (!route) return send(200, { scryptedConnect: VERSION });
+            if (route.startsWith('snapshot/')) {
+                const cam = cameraForSnapshot(route);
+                if (!cam) return send(404, { error: 'unknown snapshot link' });
+                try {
+                    const jpeg = await takeSnapshot(cam);
+                    return response.send(jpeg, { code: 200, headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' } });
+                } catch (e: any) {
+                    console.warn(`snapshot of ${cam.name} failed: ${e?.message || e}`);
+                    return send(503, { error: 'snapshot unavailable' });
+                }
+            }
             if (!tokenOk(request)) return send(401, { error: 'bad or missing bearer token' });
 
             const body = parseBody(request);
@@ -371,8 +483,10 @@ class ScryptedConnectBridge extends ScryptedDeviceBase {
                         minScore: Number.isFinite(+body.minScore) && body.minScore !== null && body.minScore !== '' ? Math.min(1, Math.max(0, +body.minScore)) : cur.minScore,
                         gapSeconds: Number.isFinite(+body.gapSeconds) && +body.gapSeconds >= 5 ? Math.round(+body.gapSeconds) : cur.gapSeconds,
                         muteTarget: MUTE_TARGETS.includes(body.muteTarget) ? body.muteTarget : cur.muteTarget,
+                        cloudSnapshots: typeof body.cloudSnapshots === 'boolean' ? body.cloudSnapshots : cur.cloudSnapshots,
                     };
                     store.set('config', next);
+                    refreshCloudUrls();   // in the background; new links reach Hubitat in a 'hello' event
                     return send(200, status());
                 }
                 case 'mute': {
@@ -385,6 +499,12 @@ class ScryptedConnectBridge extends ScryptedDeviceBase {
                 case 'unmute': {
                     const keys = body.cameras === 'all' ? Object.keys(getMutes()) : camerasFrom(body.cameras).map(c => c.key);
                     for (const k of keys) await unmuteCamera(k);
+                    return send(200, status());
+                }
+                case 'resetSnapshots': {
+                    if (request.method !== 'POST') return send(405, { error: 'use POST' });
+                    await resetSnapshotLinks();
+                    refreshCloudUrls();
                     return send(200, status());
                 }
                 default:
@@ -419,6 +539,7 @@ g.__scryptedConnectBridge = {
     console.log(`Bridge URL:   ${url}`);
     console.log(`Bridge Token: ${token}`);
     postToHubitat({ type: 'hello', status: status() });
+    refreshCloudUrls();
 })();
 
 export default ScryptedConnectBridge;
