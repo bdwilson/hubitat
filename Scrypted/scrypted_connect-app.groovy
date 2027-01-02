@@ -1,6 +1,6 @@
 /**
  *  Scrypted Connect
- *  Version: 0.4.0
+ *  Version: 0.5.0
  *
  *  Brings Scrypted NVR's verified detections (person / vehicle / animal / package)
  *  into Hubitat as virtual motion sensors, and lets Hubitat mute Scrypted's own
@@ -8,7 +8,8 @@
  *  Home / Away: mutes chosen cameras while Hubitat is in a Home mode, except
  *  during sleep schedules.
  *  Snapshots: gives each camera device a local (and optionally a cloud) picture link
- *  for dashboard Image tiles.
+ *  for dashboard Image tiles, and optionally adds an image device per camera that shows
+ *  its last detection.
  *
  *  Requires the companion Scrypted script (scrypted_connect-bridge.ts) running in
  *  Scrypted -> Plugins -> Scripts. OAuth must be enabled for this app in Apps Code.
@@ -26,7 +27,7 @@ definition(
     iconUrl: "",
     iconX2Url: "",
     iconX3Url: "",
-    importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-app.groovy",
+    importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-app.groovy",
     singleInstance: true
 )
 
@@ -43,6 +44,7 @@ mappings {
 }
 
 @groovy.transform.Field static final String HUB_DNI = "scrypted-connect-hub"
+@groovy.transform.Field static final String LAST_DNI_PREFIX = "scrypted-last:"
 @groovy.transform.Field static final String ALL_CAMERAS = "*"
 @groovy.transform.Field static final Long REASON_TTL_MS = 60000L   // how long a mute reason waits for the bridge's report
 @groovy.transform.Field static final Map CLASS_OPTIONS = [
@@ -62,7 +64,7 @@ mappings {
 def mainPage() {
     dynamicPage(name: "mainPage", title: "", install: false, uninstall: true, nextPage: "camerasPage") {
         section("<h2>Scrypted Connect</h2>") {
-            paragraph "<i>See the <a href='https://github.com/bdwilson/hubitat/tree/master/Scrypted' target='_blank'>installation instructions</a>. " +
+            paragraph "<i>See the <a href='https://github.com/bdwilson/hubitat/tree/claude/inspiring-mayer-j6mlti/Scrypted' target='_blank'>installation instructions</a>. " +
                 "Install the <b>Scrypted Connect bridge</b> script in Scrypted first; its console prints the Bridge URL and Bridge Token.</i>"
             input "bridgeUrl", "text", title: "Bridge URL", description: "e.g. http://192.168.1.68:11080/endpoint/82/public/", required: true
             input "bridgeToken", "password", title: "Bridge Token", required: true
@@ -135,6 +137,16 @@ def camerasPage() {
             }
             input "cameras", "enum", title: "Create a Hubitat device for these cameras", options: options, multiple: true, required: false
             paragraph "Unselecting a camera deletes its Hubitat device."
+        }
+        section("Last Detection pictures") {
+            paragraph "Adds a second, image-only device showing the last thing each camera detected, next to the live picture on the camera device. " +
+                "Uses the detection types and confidence from the first page. It stays blank until the next detection."
+            if (!status.cameras?.any { it.containsKey("lastDetection") }) {
+                paragraph "<b>Needs bridge script 0.4.0 or newer.</b> Paste the current scrypted_connect-bridge.ts into the Scrypted script and Save."
+            }
+            input "lastDetectionCameras", "enum", title: "Also create a Last Detection image device for these cameras",
+                options: options.findAll { k, v -> status.cameras.find { it.key == k }?.hasDetector }, multiple: true, required: false
+            paragraph "Unselecting a camera deletes its Last Detection device and its saved picture."
         }
     }
 }
@@ -248,8 +260,29 @@ private void syncCameraDevices() {
             log.info "Scrypted Connect: created device for ${label}"
         }
     }
+    List lastSelected = settings.lastDetectionCameras ?: []
+    lastSelected.each { String key ->
+        String dni = lastDetectionDni(key)
+        if (!getChildDevice(dni)) {
+            String label = "${cameraChild(key)?.displayName ?: names[key] ?: key} Last Detection"
+            try {
+                def child = addChildDevice("brianwilson-hubitat", "Scrypted Connect Last Detection", dni, [name: label, label: label, isComponent: false])
+                child.updateDataValue("lastDetectionKey", key)
+                log.info "Scrypted Connect: created device ${label}"
+            } catch (e) {
+                log.error "Scrypted Connect: couldn't create ${label}; is the Scrypted Connect Last Detection driver installed? (${e.message})"
+            }
+        }
+    }
     getChildDevices().each { child ->
         if (child.deviceNetworkId == HUB_DNI) return
+        if (child.deviceNetworkId.startsWith(LAST_DNI_PREFIX)) {
+            if (!lastSelected.contains(child.deviceNetworkId.substring(LAST_DNI_PREFIX.length()))) {
+                log.info "Scrypted Connect: removing ${child.displayName}"
+                deleteChildDevice(child.deviceNetworkId)
+            }
+            return
+        }
         String key = child.getDataValue("cameraKey")
         if (!selected.contains(key)) {
             log.info "Scrypted Connect: removing unselected camera ${child.displayName}"
@@ -260,6 +293,10 @@ private void syncCameraDevices() {
 
 String cameraDni(String key) {
     return "scrypted:${key}"
+}
+
+String lastDetectionDni(String key) {
+    return LAST_DNI_PREFIX + key
 }
 
 // ---------- bridge communication ----------
@@ -284,7 +321,8 @@ private Map configBody() {
         minScore  : settings.minScore != null ? settings.minScore : 0.6,
         gapSeconds: settings.gapSeconds ?: 30,
         muteTarget: settings.muteTarget ?: "auto",
-        cloudSnapshots: settings.cloudSnapshots ? true : false
+        cloudSnapshots: settings.cloudSnapshots ? true : false,
+        lastDetectionCameras: settings.lastDetectionCameras ?: []
     ]
 }
 
@@ -452,6 +490,9 @@ def handleEvent() {
             state.indefiniteMutes = indef
             updateHubMuteState()
             break
+        case "lastDetection":
+            applyLastDetection(data.camera?.key as String, data.lastDetection as Map)
+            break
         case "hello":
             applyStatus(data.status as Map)
             // A restarted bridge may have lost its config; re-send it.
@@ -467,9 +508,15 @@ private def cameraChild(String key) {
     return key ? getChildDevice(cameraDni(key)) : null
 }
 
+private void applyLastDetection(String key, Map info) {
+    if (!key) return
+    getChildDevice(lastDetectionDni(key))?.applyLastDetection(info, info?.snapshotPath ? bridgeBase() + info.snapshotPath : null)
+}
+
 private void applyStatus(Map status) {
     if (!status) return
     status.cameras?.each { cam ->
+        applyLastDetection(cam.key as String, cam.lastDetection as Map)
         def child = cameraChild(cam.key)
         if (child) {
             child.applyMute(cam.muted as Boolean, cam.until as Long, reasonFor(cam.key as String, cam.muted as Boolean))

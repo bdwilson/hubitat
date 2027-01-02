@@ -1,12 +1,12 @@
 {
   "packageName": "Scrypted Connect",
   "author": "Brian Wilson",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "minimumHEVersion": "2.2.0",
   "documentationLink": "https://github.com/bdwilson/hubitat/tree/master/Scrypted",
   "communityLink": "https://community.hubitat.com/t/release-scrypted-connect-scrypted-nvr-detections-and-notification-muting/167560",
   "dateReleased": "2027-01-02",
-  "releaseNotes": "Camera pictures for dashboards. Each camera device now has a snapshotUrl for Image tiles and also works as a Virtual Image device (imageUrl, refreshRate). Optional snapshotUrlCloud links work away from home through the Scrypted Cloud plugin. Every link is picture-only, and all links can be reset from the app. IMPORTANT: HPM doesn't update the Scrypted side, so paste the new bridge script (0.3.0) into Scrypted and Save (see documentation).",
+  "releaseNotes": "Camera pictures for dashboards. Each camera device now has a snapshotUrl for Image tiles and also works as a Virtual Image device (imageUrl, refreshRate). Optional Last Detection devices show the last thing each camera detected. Optional cloud links work away from home through the Scrypted Cloud plugin. Every link is picture-only, and all links can be reset from the app. IMPORTANT: HPM doesn't update the Scrypted side, so paste the new bridge script (0.4.0) into Scrypted and Save (see documentation).",
   "apps": [
     {
       "id": "caba5836-f91a-459e-8d77-2c2234bbb7fb",
@@ -16,7 +16,7 @@
       "required": true,
       "oauth": true,
       "primary": true,
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "id": "f8dc97c1-fa80-4dd7-bd4e-64952e1c1e80",
@@ -45,6 +45,14 @@
       "location": "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-camera-driver.groovy",
       "required": true,
       "version": "0.3.0"
+    },
+    {
+      "id": "f303efd9-3de6-4bf7-9a67-40ef1331a9c2",
+      "name": "Scrypted Connect Last Detection",
+      "namespace": "brianwilson-hubitat",
+      "location": "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-last-detection-driver.groovy",
+      "required": true,
+      "version": "0.1.0"
     }
   ]
 }
