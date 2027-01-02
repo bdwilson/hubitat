@@ -1,6 +1,6 @@
 /**
  *  Scrypted Connect
- *  Version: 0.5.0
+ *  Version: 0.5.1
  *
  *  Brings Scrypted NVR's verified detections (person / vehicle / animal / package)
  *  into Hubitat as virtual motion sensors, and lets Hubitat mute Scrypted's own
@@ -92,7 +92,7 @@ def mainPage() {
         }
         section("<h3>Motion Disablers</h3>") {
             if (state.installed) {
-                paragraph "Mute Scrypted notifications for selected cameras for a period of time when a contact, lock, motion or presence sensor changes."
+                paragraph "Mute Scrypted notifications for selected cameras for a period of time when a contact, lock, motion sensor, presence sensor or switch changes."
                 app(name: "scryptedMotionDisabler", appName: "Scrypted Connect Child - Motion Disabler", namespace: "brianwilson-hubitat",
                     title: "Add a Motion Disabler", multiple: true)
             } else {

@@ -116,7 +116,7 @@ which also serves as the health check.
 
 ## Upgrading
 
-**Version 0.5.0 needs a new bridge script.** HPM updates the Hubitat app and drivers but can't
+**Coming from 0.3.0 or earlier, you need a new bridge script.** HPM updates the Hubitat app and drivers but can't
 update Scrypted. In Scrypted, open your *Scrypted Connect* script under **Scripts** (in the side
 menu, or under **Plugins**), replace its contents with the current
 [scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
@@ -194,9 +194,10 @@ camera, and deletes it when you unselect the camera.
 
 ### Motion Disabler (child app)
 
-Mutes the selected cameras for N seconds whenever a chosen contact, lock, motion or presence
-event happens, e.g. unlocking the front door mutes the Doorbell for 2 minutes. Repeated
-triggers extend the mute. Don't use a camera's own Scrypted Connect motion sensor as a
+Mutes the selected cameras for N seconds whenever a chosen contact, lock, motion, presence or
+switch event happens, e.g. unlocking the front door mutes the Doorbell for 2 minutes. Repeated
+triggers extend the mute. Turning a switch off is a trigger only if you select **On turned
+off**. Don't use a camera's own Scrypted Connect device, as a motion sensor or a switch, as a
 trigger for that same camera.
 
 ### Home / Away
