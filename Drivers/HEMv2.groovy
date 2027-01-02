@@ -777,7 +777,7 @@ def reset() {
     
     if (!state.display) { state.display = 1 }	// Sometimes it appears that installed() isn't called
 
-    def dateString = new Date().format("M/d/YY", location.timeZone)
+    def dateString = new Date().format("M/d/yy", location.timeZone)
     def timeString = new Date().format("h:mm a", location.timeZone)    
 	state.lastResetTime = "Since\n"+dateString+"\n"+timeString
 	state.costDisp = "Cost\n--"
