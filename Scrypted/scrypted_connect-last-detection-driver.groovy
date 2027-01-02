@@ -14,7 +14,7 @@ metadata {
         name: "Scrypted Connect Last Detection",
         namespace: "brianwilson-hubitat",
         author: "Brian Wilson",
-        importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-last-detection-driver.groovy"
+        importUrl: "https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-last-detection-driver.groovy"
     ) {
         capability "ImageUrl"
         capability "Sensor"

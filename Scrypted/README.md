@@ -57,7 +57,7 @@ Scrypted                                         Hubitat
 1. In Scrypted, open **Plugins → Scripts** and click **+** to create a new script. Name it
    *Scrypted Connect*.
 2. Replace its contents with
-   [scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-bridge.ts)
+   [scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
    and click **Save**. Use **Save**, not **Run**: Scrypted only stores a script on Save,
    and Run on an unsaved script fails with `"undefined" is not valid JSON`.
 3. The script's console prints two lines you need for Hubitat:
@@ -78,10 +78,10 @@ too if you want Motion Disablers.
 
 * **Drivers Code → New Driver**, paste and save each of:
   * [Scrypted Connect Hub](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-hub-driver.groovy)
-  * [Scrypted Connect Camera](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-camera-driver.groovy)
-  * [Scrypted Connect Last Detection](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-last-detection-driver.groovy)
+  * [Scrypted Connect Camera](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-camera-driver.groovy)
+  * [Scrypted Connect Last Detection](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-last-detection-driver.groovy)
 * **Apps Code → New App**, paste and save each of:
-  * [Scrypted Connect](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/claude/inspiring-mayer-j6mlti/Scrypted/scrypted_connect-app.groovy)
+  * [Scrypted Connect](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-app.groovy)
     — then click **OAuth → Enable OAuth in App → Update**. This is required: Scrypted
     delivers detections to the app's OAuth endpoint.
   * [Scrypted Connect Child - Motion Disabler](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-motion-disabler-child-app.groovy) (optional)
@@ -99,6 +99,18 @@ too if you want Motion Disablers.
 
 The app re-sends its settings (including its callback URL) to the bridge every 5 minutes,
 which also serves as the health check.
+
+## Upgrading
+
+**Version 0.5.0 needs a new bridge script.** HPM updates the Hubitat app and drivers but can't
+update Scrypted. In Scrypted, open your *Scrypted Connect* script under **Plugins → Scripts**,
+replace its contents with the current
+[scrypted_connect-bridge.ts](https://raw.githubusercontent.com/bdwilson/hubitat/refs/heads/master/Scrypted/scrypted_connect-bridge.ts)
+(0.4.0) and click **Save**. Edit the existing script rather than adding a new one, so the
+Bridge URL and Token stay the same. Then open the Hubitat app and click through to **Done**.
+
+Until the script is updated, detections and muting keep working but none of the picture
+features do. To check which version is running, open the Bridge URL in a browser.
 
 ## Devices
 
@@ -258,7 +270,7 @@ older cached picture, and sleeping battery cameras aren't woken, so theirs can b
 * **App says it can't reach the bridge:** open the Bridge URL in a browser from the same
   network — it should return `{"scryptedConnect":"0.4.0"}`. If the script was re-created,
   its URL (the number after `/endpoint/`) changes; copy the new one from the console.
-* **`snapshotUrl` is `none`:** the bridge script is older than 0.3.0 (HPM doesn't update it:
+* **`snapshotUrl` is `none`:** the bridge script is older than 0.4.0 (HPM doesn't update it:
   paste the current one into Scrypted and **Save**), or the camera can't take pictures in
   Scrypted; enabling Scrypted's Snapshot plugin on it adds that.
 * **`snapshotUrlCloud` is `none`:** check that the Scrypted Cloud plugin is installed and logged

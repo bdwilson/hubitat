@@ -6,7 +6,7 @@
   "documentationLink": "https://github.com/bdwilson/hubitat/tree/master/Scrypted",
   "communityLink": "https://community.hubitat.com/t/release-scrypted-connect-scrypted-nvr-detections-and-notification-muting/167560",
   "dateReleased": "2027-01-02",
-  "releaseNotes": "Camera pictures for dashboards. Each camera device now has a snapshotUrl for Image tiles and also works as a Virtual Image device (imageUrl, refreshRate). Optional Last Detection devices show the last thing each camera detected. Optional cloud links work away from home through the Scrypted Cloud plugin. Every link is picture-only, and all links can be reset from the app. IMPORTANT: HPM doesn't update the Scrypted side, so paste the new bridge script (0.4.0) into Scrypted and Save (see documentation).",
+  "releaseNotes": "BREAKING CHANGE: you must also update the bridge script in Scrypted. HPM can't do this for you. Open your Scrypted Connect script under Scrypted -> Plugins -> Scripts, replace its contents with the new scrypted_connect-bridge.ts (version 0.4.0, linked in the documentation) and click Save. Your Bridge URL and Token don't change. Until you do, none of the new picture features work; detections and muting carry on as before. NEW: each camera device has a live picture (snapshotUrl) for Image tiles and also works as a Virtual Image device (imageUrl, refreshRate). Optional Last Detection devices show the last thing each camera detected. Optional cloud links work away from home through the Scrypted Cloud plugin. Anyone with a link can see that picture but can't change anything, and all links can be reset from the app.",
   "apps": [
     {
       "id": "caba5836-f91a-459e-8d77-2c2234bbb7fb",
